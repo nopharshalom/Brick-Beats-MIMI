@@ -74,9 +74,13 @@ class PlateReader:
         dictionary = cv2.aruco.getPredefinedDictionary(getattr(cv2.aruco, C.ARUCO_DICT))
         # Tuned for small, steeply tilted markers seen through the robot's compressed video stream:
         # smaller markers allowed, wider threshold windows, looser corner fit, sub-pixel corners (steadier grid).
+        # The low threshold constant and fine window steps find the large, low-contrast near markers from the
+        # listening pose (all 4 found in 15/20 frames there, was 0/20; still 30/30 from the reading pose).
         params = cv2.aruco.DetectorParameters()
         params.minMarkerPerimeterRate = 0.01
         params.adaptiveThreshWinSizeMax = 53
+        params.adaptiveThreshWinSizeStep = 4
+        params.adaptiveThreshConstant = 3
         params.polygonalApproxAccuracyRate = 0.05
         params.perspectiveRemovePixelPerCell = 8
         params.perspectiveRemoveIgnoredMarginPerCell = 0.2
