@@ -72,7 +72,16 @@ class PlateReader:
     def __init__(self):
         self.colors = load_colors()
         dictionary = cv2.aruco.getPredefinedDictionary(getattr(cv2.aruco, C.ARUCO_DICT))
-        self.detector = cv2.aruco.ArucoDetector(dictionary, cv2.aruco.DetectorParameters())
+        # Tuned for small, steeply tilted markers seen through the robot's compressed video stream:
+        # smaller markers allowed, wider threshold windows, looser corner fit, sub-pixel corners (steadier grid).
+        params = cv2.aruco.DetectorParameters()
+        params.minMarkerPerimeterRate = 0.01
+        params.adaptiveThreshWinSizeMax = 53
+        params.polygonalApproxAccuracyRate = 0.05
+        params.perspectiveRemovePixelPerCell = 8
+        params.perspectiveRemoveIgnoredMarginPerCell = 0.2
+        params.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
+        self.detector = cv2.aruco.ArucoDetector(dictionary, params)
         side = (C.PLATE_STUDS + 2 * C.CANVAS_MARGIN_STUDS) * C.PX_PER_STUD
         self.canvas_size = (side, side)
         self.last_homography = None
@@ -93,6 +102,14 @@ class PlateReader:
             dst = np.float32([stud_to_px(*C.MARKER_CENTERS_STUDS[i]) for i in range(4)])
             self.last_homography = cv2.getPerspectiveTransform(src, dst)
             return self.last_homography, True
+        # The far markers are small and steep, so one sometimes drops out of a frame. If the other three are
+        # still where the last full homography puts them, the plate has not moved: keep using it.
+        if len(found) == 3 and self.last_homography is not None:
+            src = np.float32([found[i] for i in found]).reshape(-1, 1, 2)
+            projected = cv2.perspectiveTransform(src, self.last_homography).reshape(-1, 2)
+            expected = np.float32([stud_to_px(*C.MARKER_CENTERS_STUDS[i]) for i in found])
+            if np.abs(projected - expected).max() <= C.MARKER_STILL_STUDS * C.PX_PER_STUD:
+                return self.last_homography, True
         return self.last_homography, False
 
     def warp(self, frame):
@@ -126,24 +143,71 @@ class PlateReader:
             elif not f and start is not None:
                 runs.append((start, i))
                 start = None
+        runs = [part for run in runs for part in self._split_on_hue(rows, *run)]
         found = []
         for start, end in runs:
             length = (end - start) / p
-            if length < 0.5:
-                continue
-            near = y_lo + (start if from_top else end - spl * p) / p  # top edge of the brick's cell
-            k = int(round(near - grid_top - 0.2))                      # cell rows from the top of the grid
+            if length < C.MIN_BRICK_RUN_STUDS:  # too short for a brick seen at this angle: the leaning tail of a
+                continue                         # brick in the next column, or a speck
+            # Where the brick's cell starts. Glare and video blur put a faint haze of the brick's color in
+            # front of it (up to a full stud for red, half a stud for yellow), so the first colored pixel is
+            # a poor edge. The SOLID color starts a steady NEAR_FACE_OFFSET_STUDS past the cell edge for every
+            # color, so use that. Black bricks have no saturation: they keep the first-dark-pixel edge.
+            sat = rows[start:end, 1]
+            if np.median(rows[start:end, 2]) >= C.BLACK_MAX_VALUE + 10 and sat.max() >= C.CELL_MIN_COLOR_SAT:
+                solid = np.flatnonzero(sat >= C.SOLID_SAT_FRACTION * sat.max())
+                if from_top:
+                    near = y_lo + (start + solid[0]) / p - C.NEAR_FACE_OFFSET_STUDS
+                else:
+                    near = y_lo + (start + solid[-1] + 1) / p + C.NEAR_FACE_OFFSET_STUDS - spl
+                k = int(round(near - grid_top))
+                # length from the cell edge, without the haze in front of it (for the "two bricks" check)
+                length = (end - start - solid[0]) / p + C.NEAR_FACE_OFFSET_STUDS if from_top \
+                    else (start + solid[-1] + 1 - start) / p + C.NEAR_FACE_OFFSET_STUDS
+            else:
+                near = y_lo + (start if from_top else end - spl * p) / p  # top edge of the brick's cell
+                k = int(round(near - grid_top - 0.2))                      # cell rows from the top of the grid
             lane = lanes - 1 - k // spl if 0 <= k < lanes * spl else None
-            if lane is None:
-                continue
             # the top face, staying clear of the brick's far edge and the shadow beyond it
             edge = max(1, int(0.2 * p))
             if from_top:
                 face = rows[max(start, end - p - edge):max(start + 1, end - edge)]
             else:
                 face = rows[min(start + edge, end - 1):min(end, start + p + edge)]
-            found.append((lane, hsv_center(face, axis=0), length))
+            if C.FACE_FROM_SOLID and np.median(rows[start:end, 2]) >= C.BLACK_MAX_VALUE + 10 and sat.max() >= C.CELL_MIN_COLOR_SAT:
+                # the brick's solid color just past its edge: clear of the blurred, leaning far end
+                s0 = start + solid[0] if from_top else start + solid[-1] - p
+                face = rows[max(start, s0):min(end, s0 + p)]
+            face = hsv_center(face, axis=0)
+            # Camera blur moves the run's near end by up to about half a stud, which can tip a brick into the
+            # neighbouring row. Each row has one brick color, so when the color's own row is that close, use it.
+            # A brick a whole row off (a real building mistake) is still read where it is.
+            color = self.classify(face)[0]
+            if color in C.LANE_COLORS:
+                color_lane = C.LANE_COLORS.index(color)
+                if abs(near - grid_top - (lanes - 1 - color_lane) * spl) <= C.LANE_SNAP_STUDS:
+                    lane = color_lane
+            if lane is None:
+                continue
+            found.append((lane, face, length))
         return found
+
+    @staticmethod
+    def _split_on_hue(rows, start, end):
+        """Cut a run where its hue jumps (two differently colored bricks touching in one column, often a
+        neighbour's leaning tail). Only clearly colored pixel rows count; a 5-row median steadies the hue."""
+        colored = [i for i in range(start, end) if rows[i, 1] >= C.CELL_MIN_COLOR_SAT]
+        if len(colored) < 10:
+            return [(start, end)]
+        hue = np.array([rows[i, 0] for i in colored])
+        smooth = np.array([np.median(hue[max(0, j - 2):j + 3]) for j in range(len(hue))])
+        cuts = []
+        for j in range(5, len(smooth)):
+            d = abs(smooth[j] - smooth[j - 5])
+            if min(d, 180 - d) > C.HUE_SPLIT and (not cuts or colored[j] - cuts[-1] > C.PX_PER_STUD):
+                cuts.append(colored[j - 2])
+        bounds = [start] + cuts + [end]
+        return list(zip(bounds[:-1], bounds[1:]))
 
     # ------------------------------------------------------------ cells
 
@@ -184,7 +248,7 @@ class PlateReader:
         columns = C.MEASURES * C.BEATS_PER_MEASURE
         labels = [[EMPTY] * columns for _ in range(lanes)]
         bad = [[False] * columns for _ in range(lanes)]
-        longest = C.STUDS_PER_LANE + C.BRICK_SPILL_STUDS
+        longest = C.LONGEST_ONE_BRICK_RUN_STUDS
         for col in range(columns):
             for lane, face, length in self.column_runs(hsv, col):
                 label = self.classify(face)[0]
@@ -326,7 +390,8 @@ def vlm_second_opinion(warped, measure):
         'Reply with only JSON: {"notes": [{"pitch": "E4", "beat": 1, "beats": 1}, ...]} '
         "listing every brick in that measure from left to right; empty list if there are none.")
     try:
-        reply = ask(VLM_MODEL, [{"role": "user", "content": images_content([annotate(warped, active_measure=measure)], prompt)}])
+        reply = ask(VLM_MODEL, [{"role": "user", "content": images_content([annotate(warped, active_measure=measure)], prompt)}],
+                    timeout=C.VLM_TIMEOUT_S)
     except Exception as error:
         print(f"  (VLM unavailable: {error})")
         return None

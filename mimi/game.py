@@ -7,8 +7,10 @@ The round clock (60 s) only runs while the students are building: it pauses whil
 or plays, so slow reads or model calls never cost the team time.
 """
 
+import itertools
 import random
 import time
+from collections import Counter
 
 from . import config as C
 from .dialogue import TUTORIAL_STEPS, PendingHint, brick_suggestion, color_hint, line
@@ -17,6 +19,23 @@ from .plate_reader import PlateRead, PlateReader, annotate, vlm_second_opinion
 from .robot import Body, Speaker, connect
 from .session_log import SessionLog
 from .wizard import Wizard
+
+
+def bricks_used(tunes):
+    """(color, length) -> how many such bricks the tunes need, e.g. ("light green", 1) -> 1."""
+    return Counter((C.LANE_COLORS[lane], beats) for tune in tunes for lane, _, beats in tune)
+
+
+def pick_round_melodies(rng):
+    """One melody per round, chosen together so the whole game (tutorial included) stays within
+    BRICK_LIMITS_PER_GAME. Returns {round: melody}."""
+    rounds = sorted(C.MELODY_BANK)
+    combos = [combo for combo in itertools.product(*(C.MELODY_BANK[n] for n in rounds))
+              if all(bricks_used([C.TUTORIAL_MELODY, *combo])[brick] <= most
+                     for brick, most in C.BRICK_LIMITS_PER_GAME.items())]
+    if not combos:
+        raise SystemExit("No set of round melodies fits BRICK_LIMITS_PER_GAME: edit MELODY_BANK in mimi/config.py.")
+    return dict(zip(rounds, rng.choice(combos)))
 
 
 class Failsafe(Exception):
@@ -40,6 +59,7 @@ class Game:
         self.readers = {"read": PlateReader(), "listen": PlateReader()}
         self.wizard = Wizard(self.log)
         self.rng = random.Random(args.seed)
+        self.round_melodies = pick_round_melodies(self.rng)  # all 3 at once: brick limits are per game
         self.stars = {}           # round -> 0/1
         self.plate = {}           # measure -> last accepted notes (finale fallback)
         self.last_line = ""
@@ -203,7 +223,7 @@ class Game:
     def echo_round(self, n):
         self.log.round = n
         measure = n  # measure 0 = tutorial, measures 1-3 = rounds 1-3
-        target = melody(self.rng.choice(C.MELODY_BANK[n]), measure)
+        target = melody(self.round_melodies[n], measure)
         conductor = (n - 1) % 4 + 1
         self.log.event("round_start", target=to_text(target), conductor_seat=conductor)
 

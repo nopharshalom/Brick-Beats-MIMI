@@ -5,13 +5,14 @@ live in calibration.json, written by calibrate.py.
 """
 
 # ---------------------------------------------------------------- robot connection
-ROBOT_IP = "192.168.8.187"  # same robot as Lab 3; change if it moved
+ROBOT_IP = "192.168.8.199"  # same robot as Lab 3; change if it moved
 
 # ---------------------------------------------------------------- FSM variables (proposal 6.2)
 MAX_PLAYBACKS = 3          # build playbacks allowed per Echo round
 ROUND_TIMEOUT_S = 60       # seconds to match, counted from the end of the second target playback
 TEMPO_BPM = 90
 READ_CONFIDENCE_MIN = 0.80  # below this, the plate read goes to the VLM for a second opinion
+VLM_TIMEOUT_S = 15.0        # no VLM answer by then: keep the color read (local gemma3 took 50-70 s)
 LLM_TIMEOUT_S = 2.0        # hint must arrive within this, else the template fallback is said
 STARS_TO_WIN = 2           # of 3 rounds -> "Orchestra Graduates"
 REPLAY_TARGET_AFTER_MISMATCH = True  # play MIMI's melody once more after a mismatch (LO3: compare by ear)
@@ -55,6 +56,10 @@ MELODY_BANK = {
         [(7, 0, 2), (4, 2, 1), (0, 3, 1)],
     ],
 }
+# Bricks we own too few of: (color, length in studs) -> most the WHOLE game may use (tutorial + 3 rounds;
+# every round's bricks stay on the plate for the finale). The game picks its 3 round melodies together,
+# only from combinations within these limits, and refuses to start if none is left.
+BRICK_LIMITS_PER_GAME = {("light green", 1): 1}  # we have a single light green 1x1
 
 # ---------------------------------------------------------------- plate geometry (studs)
 # The rectified ("top-down") image is in stud units, in the STUDENTS' view of the plate:
@@ -95,7 +100,15 @@ CELL_MIN_COLOR_SAT = 70     # below this saturation a cell is white baseplate (e
 # "top" = MIMI's side (the robot, and the webcam behind the plate), "bottom" = the students' side.
 CAMERA_SIDE = "top"
 BRICK_SPILL_STUDS = 3.5     # longest side spill to scan for beyond a brick
-BLACK_MAX_VALUE = 35        # darker than this (HSV value) = a black brick; measured: black 11, dark green 62
+LONGEST_ONE_BRICK_RUN_STUDS = 6.5  # longer = two bricks touching in a column (one brick + spill: 4.0-6.0 on the robot)
+MIN_BRICK_RUN_STUDS = 2.4  # shortest color run that is a brick (1 stud + its spill; measured ~3.4 on the robot)
+HUE_SPLIT = 20              # hue jump (OpenCV units) that separates two touching bricks in one column
+FACE_FROM_SOLID = True      # brick color from the solid stud just past its edge (not the blurry far end)
+SOLID_SAT_FRACTION = 0.6   # a brick's "solid" color: saturation at least this share of its peak
+NEAR_FACE_OFFSET_STUDS = 0.6 # solid color starts this far past the brick's cell edge (measured on the robot, 4 colors)
+MARKER_STILL_STUDS = 0.4   # 3 markers within this of their last position = plate unmoved, 4th just missed
+LANE_SNAP_STUDS = 0.6      # a brick this close to its color's row is read in that row (blur moves edges ~0.4)
+BLACK_MAX_VALUE = 35       # darker than this (HSV value) = a black brick; measured: black 11, dark green 62
 CELL_MAX_COLOR_DIST = 40.0  # farther than this from every calibrated color = unknown cell
 FRAMES_THAT_MUST_AGREE = 2
 
@@ -112,7 +125,9 @@ BREATH_PITCH_DEG = 1.5     # idle breathing amplitude
 BREATH_PERIOD_S = 4.0
 BOB_PITCH_DEG = 7          # conducting head bob amplitude during playback
 DOA_TURN_GAIN = 0.5        # how much of the sound direction MIMI turns toward (0 = ignore sound)
-DOA_HOLD_S = 2.5           # how long MIMI keeps looking toward a voice before drifting back
+DOA_TURN_WHILE_LISTENING = False  # turning to voices while waiting for the baton moves the camera off the
+                                  # plate and smears the video: the baton was missed with several people talking
+DOA_HOLD_S = 2.5          # how long MIMI keeps looking toward a voice before drifting back
 FACE_TRACKING_WHILE_SPEAKING = True  # daemon face tracking blended in while addressing the group
 FACE_TRACKING_WEIGHT = 0.5
 

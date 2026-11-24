@@ -204,7 +204,8 @@ class Body:
                     pitch = a.pitch + C.BOB_PITCH_DEG * (1 - abs(math.sin(math.pi * phase)))  # down on each beat
                     sway = 0.25 if int(phase) % 2 == 0 else -0.25
                     antennas = (sway, -sway)
-                elif self.mode in ("idle", "listen") and self.doa.yaw is not None \
+                elif (self.mode == "idle" or (self.mode == "listen" and C.DOA_TURN_WHILE_LISTENING)) \
+                        and self.doa.yaw is not None \
                         and t - self.doa.heard_at < C.DOA_HOLD_S:
                     yaw = a.yaw + C.DOA_TURN_GAIN * clamp(self.doa.yaw - a.body_yaw, C.YAW_LIMIT)
                 pose = replace(a, yaw=yaw, pitch=pitch, antennas=antennas)

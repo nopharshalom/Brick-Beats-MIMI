@@ -15,6 +15,7 @@ Tune READ_PITCH / LISTEN_PITCH / GRID_* / PLAY_SLOT_STUDS in mimi/config.py unti
 
 import argparse
 import json
+import time
 
 import cv2
 
@@ -41,6 +42,10 @@ def frame_source(args):
     body = Body(mini)
     body.listening_tilt() if args.listen else body.reading_look()
     body.set_mode("still")
+    time.sleep(1.5)  # the stream lags the move: without this the first frame still shows the level head
+    for _ in range(30):  # drop frames buffered during the move
+        mini.media.get_frame()
+        time.sleep(0.03)
 
     def next_robot_frame():
         for _ in range(80):
