@@ -5,7 +5,7 @@ live in calibration.json, written by calibrate.py.
 """
 
 # ---------------------------------------------------------------- robot connection
-ROBOT_IP = "192.168.8.199"  # same robot as Lab 3; change if it moved
+ROBOT_IP = "192.168.8.187"  # same robot as Lab 3; change if it moved
 
 # ---------------------------------------------------------------- FSM variables (proposal 6.2)
 MAX_PLAYBACKS = 3          # build playbacks allowed per Echo round
