@@ -13,8 +13,8 @@ import time
 from collections import Counter
 
 from . import config as C
-from .dialogue import TUTORIAL_STEPS, PendingHint, brick_suggestion, color_hint, line
-from .music import compare, in_measure, melody, parse_wizard_notes, synthesize, to_text
+from .dialogue import TUTORIAL_STEPS, PendingHint, brick_suggestion, color_hint, line, note_tour_line
+from .music import Note, compare, in_measure, melody, parse_wizard_notes, synthesize, to_text
 from .plate_reader import PlateRead, PlateReader, annotate, vlm_second_opinion
 from .robot import Body, Speaker, connect
 from .session_log import SessionLog
@@ -70,8 +70,23 @@ class Game:
         if remember:
             self.last_line = text
         self.log.event("say", text=text)
+        # Talking to the group or a seat: follow faces. Looking at the plate (reading, watching for the baton)
+        # the head must stay put, and those poses switch tracking off (Body.reading_look / listening_tilt).
+        if self.body.anchor.pitch == C.LOOK_GROUP_PITCH:
+            self.body.face_tracking(True)
         self.speaker.say(text)
         self.check_wizard()
+
+    def note_tour(self):
+        """Intro: every row from low C to high C - say the note and its brick color, then play it."""
+        self.say(line("note_tour_start"))
+        for lane in range(len(C.PITCHES)):
+            self.say(note_tour_line(lane))
+            audio = synthesize([Note(0, lane, 1)], self.speaker.sample_rate, first_beat=0, total_beats=1)
+            self.log.event("playback", what="note tour", notes=C.PITCHES[lane])
+            self.body.goto(antennas=(0.5, 0.5), duration=0.15, method="cartoon")  # perk up with the note
+            self.speaker.play(audio)
+            self.body.goto(antennas=(0.0, 0.0), duration=0.2)
 
     def check_wizard(self, *wanted):
         """Handle FAILSAFE / quit / repeat anywhere; return a wanted command (key, arg) or None."""
@@ -89,18 +104,22 @@ class Game:
             return self.check_wizard(*wanted)
         return cmd
 
-    def play(self, notes, measures, label):
-        """Play notes with the conducting bob. `measures`: the measures to play, in order."""
+    def play(self, notes, measures, label, motion="bob"):
+        """Play notes while moving to them: the conducting "bob", or the finale "dance".
+        `measures`: the measures to play, in order."""
         first = measures[0] * C.BEATS_PER_MEASURE
         total = len(measures) * C.BEATS_PER_MEASURE
         audio = synthesize(notes, self.speaker.sample_rate, first_beat=first, total_beats=total)
         self.log.event("playback", what=label, notes=to_text(notes))
         self.body.look_at_group()
-        self.body.set_mode("bob")
+        self.body.face_tracking(False)  # the bob / dance owns the head while the music plays
+        self.body.set_mode(motion)
         try:
             self.speaker.play(audio)
         finally:
             self.body.set_mode("idle")
+            if motion == "dance":
+                self.body.look_at_group()  # the dance swings the body: face the group again
         self.check_wizard()
 
     def frame(self):
@@ -186,13 +205,13 @@ class Game:
     def greet(self):
         self.log.transition("GREET")
         self.body.look_at_group()
-        self.body.face_tracking(True)
         self.body.happy_wiggle()
         self.say(line("greet"))
         self.body.bow()
-        for key in ("intro_1", "intro_2", "intro_3"):
+        self.say(line("intro_1"))
+        self.note_tour()
+        for key in ("intro_2", "intro_3"):
             self.say(line(key))
-        self.body.face_tracking(False)
 
     def tutorial(self):
         self.log.round = 0
@@ -363,7 +382,7 @@ class Game:
         measures = list(range(C.MEASURES))
         result = self.read_plate(measures, active=C.MEASURES - 1)
         notes = result.notes if result else [n for m in measures for n in self.plate.get(m, [])]
-        self.play(notes, measures, "finale symphony")
+        self.play(notes, measures, "finale symphony", motion="dance")
         stars = sum(self.stars.values())
         won = stars >= C.STARS_TO_WIN
         self.log.event("game_result", stars=stars, won=won, per_round=self.stars)

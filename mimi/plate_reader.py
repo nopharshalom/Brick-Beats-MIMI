@@ -294,8 +294,9 @@ class PlateReader:
                     length = end - col + 1
                     if row[col] != C.LANE_COLORS[lane] and row[col] not in (UNKNOWN, DARK):
                         issues.append(f"{row[col]} brick in the {C.PITCHES[lane]} lane at beat {col - lo + 1}")
-                        for c in range(col, end + 1):
-                            bad[lane][c] = True
+                        if C.COLOR_ROW_MISMATCH_IS_MISREAD:
+                            for c in range(col, end + 1):
+                                bad[lane][c] = True
                     # bricks are 1, 2 or 4 studs long; a run of 3 is two same-colored bricks side by side
                     parts = {1: [1], 2: [2], 3: [3], 4: [4]}[length]  # one brick per run (1x1 ... 1x4)
                     start = col

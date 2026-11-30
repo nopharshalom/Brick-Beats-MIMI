@@ -23,6 +23,8 @@ from .music import Difference
 SCRIPT = {
     "greet": "Hello, orchestra! I am Maestro MIMI. Welcome to my concert hall!",
     "intro_1": "This plate is our score. Each row is a note. Up is higher!",
+    "note_tour_start": "Let me play every note for you, from low to high.",
+    "note_tour": "{Pitch} is {color}.",
     "intro_2": "A longer brick is a longer note. Short brick, one beat. Long brick, four beats.",
     "intro_3": "Each seat owns one beat. Seat one has beat one, and so on.",
     "tutorial_start": "Let's practice under the Tutorial sign, one brick at a time.",
@@ -68,6 +70,12 @@ def line(key, **kwargs):
     return SCRIPT[key].format(**kwargs)
 
 
+def note_tour_line(lane):
+    """'Low C is red.', 'D is orange.' ... one per row, said in the intro before the note plays."""
+    word = C.PITCH_WORDS[lane]
+    return line("note_tour", Pitch=word[0].upper() + word[1:], color=C.LANE_COLORS[lane])
+
+
 LENGTH_WORDS = {1: "", 2: "long ", 3: "longer ", 4: "very long "}  # brick length, said before the color
 
 
@@ -107,6 +115,7 @@ def all_scripted_lines():
     lines = [v for v in SCRIPT.values() if "{" not in v]
     lines += [line(key, n=n) for key in ("round_intro", "round_build", "wrong_section") for n in (1, 2, 3)]
     lines += [line("conductor", seat=s) for s in (1, 2, 3, 4)]
+    lines += [note_tour_line(lane) for lane in range(len(C.PITCHES))]
     lines += [line("mismatch_directed", seat=b, beat=b) for b in (1, 2, 3, 4)]
     lines += [line("playbacks_left", left=k, s="" if k == 1 else "s") for k in (1, 2)]
     lines += [line("win", stars=s) for s in (2, 3)]

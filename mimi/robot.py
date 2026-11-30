@@ -74,6 +74,22 @@ def head_matrix(pose):
                             roll=clamp(pose.roll, C.TILT_LIMIT), degrees=True)
 
 
+def dance_pose(anchor, beat):
+    """The finale dance at `beat` (beats since the music started, fractional): (head Pose, body yaw in degrees).
+    A new move each measure, all on the beat: 1 head bounce + antenna flaps, 2 head sway side to side,
+    3 body sway with a look along, 4 everything together for the big finish (then it repeats)."""
+    move = int(beat // C.BEATS_PER_MEASURE) % 4
+    bounce = C.DANCE_BOUNCE_DEG * (1 - abs(math.sin(math.pi * beat)))  # dips on every beat
+    sway = math.sin(math.pi * beat / 2)                                   # one side every 2 beats
+    flap = C.DANCE_ANTENNA_RAD * math.sin(math.pi * beat)
+    roll = C.DANCE_ROLL_DEG * sway if move in (1, 3) else 0.0
+    turn = sway if move in (2, 3) else 0.0
+    pose = replace(anchor, pitch=anchor.pitch + bounce, roll=anchor.roll + roll,
+                   yaw=anchor.yaw - C.DANCE_YAW_DEG * turn,  # head looks back the other way: a bigger groove
+                   antennas=(flap, -flap) if move in (0, 3) else (abs(flap), abs(flap)))
+    return pose, anchor.body_yaw + C.DANCE_BODY_YAW_DEG * turn
+
+
 # ---------------------------------------------------------------- sound direction
 
 class DoaPoller(threading.Thread):
@@ -133,7 +149,7 @@ class Body:
             self.anchor = target
 
     def set_mode(self, mode):
-        if mode == "bob":
+        if mode in ("bob", "dance"):
             self.bob_start = time.time()
         self.mode = mode
 
@@ -159,10 +175,12 @@ class Body:
         self.goto(yaw=0, pitch=C.LOOK_GROUP_PITCH, roll=0, body_yaw=C.SEAT_YAW[seat], duration=0.8)
 
     def reading_look(self):
+        self.face_tracking(False)  # the camera must stay on the plate
         self.set_mode("still")
         self.goto(yaw=0, pitch=C.READ_PITCH, roll=0, body_yaw=0, antennas=(0.3, 0.3), duration=0.9)
 
     def listening_tilt(self):
+        self.face_tracking(False)  # the camera must stay on the PLAY slot
         self.goto(yaw=0, pitch=C.LISTEN_PITCH, roll=C.LISTEN_ROLL, body_yaw=0, antennas=(-0.2, 0.2), duration=0.9)
         self.set_mode("listen")
 
@@ -183,6 +201,7 @@ class Body:
         self.goto(pitch=C.LOOK_GROUP_PITCH, antennas=(0, 0), duration=1.0, method="ease_in_out")
 
     def neutral(self):
+        self.face_tracking(False)
         self.set_mode("still")
         self.goto(yaw=0, pitch=0, roll=0, body_yaw=0, antennas=(0, 0), duration=1.0)
 
@@ -199,6 +218,11 @@ class Body:
                 a = self.anchor
                 pitch = a.pitch + C.BREATH_PITCH_DEG * math.sin(2 * math.pi * t / C.BREATH_PERIOD_S)
                 yaw, antennas = a.yaw, a.antennas
+                if self.mode == "dance":
+                    pose, body_yaw = dance_pose(a, (t - self.bob_start) / beat_s)
+                    self.mini.set_target(head=head_matrix(pose), antennas=list(pose.antennas),
+                                         body_yaw=math.radians(body_yaw))
+                    continue
                 if self.mode == "bob":
                     phase = (t - self.bob_start) / beat_s
                     pitch = a.pitch + C.BOB_PITCH_DEG * (1 - abs(math.sin(math.pi * phase)))  # down on each beat

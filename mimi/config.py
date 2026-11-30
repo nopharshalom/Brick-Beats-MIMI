@@ -107,7 +107,10 @@ FACE_FROM_SOLID = True      # brick color from the solid stud just past its edge
 SOLID_SAT_FRACTION = 0.6   # a brick's "solid" color: saturation at least this share of its peak
 NEAR_FACE_OFFSET_STUDS = 0.6 # solid color starts this far past the brick's cell edge (measured on the robot, 4 colors)
 MARKER_STILL_STUDS = 0.4   # 3 markers within this of their last position = plate unmoved, 4th just missed
-LANE_SNAP_STUDS = 0.6      # a brick this close to its color's row is read in that row (blur moves edges ~0.4)
+COLOR_ROW_MISMATCH_IS_MISREAD = False  # a brick a whole row from its color's row is a building mistake (the
+                                       # reader snaps blur-sized offsets): log it, but do not lower confidence
+                                       # and send a correct read to the slow VLM
+LANE_SNAP_STUDS = 0.6     # a brick this close to its color's row is read in that row (blur moves edges ~0.4)
 BLACK_MAX_VALUE = 35       # darker than this (HSV value) = a black brick; measured: black 11, dark green 62
 CELL_MAX_COLOR_DIST = 40.0  # farther than this from every calibrated color = unknown cell
 FRAMES_THAT_MUST_AGREE = 2
@@ -123,7 +126,13 @@ LISTEN_ROLL = 10           # the "listening" tilt
 SEAT_YAW = {1: -30, 2: -10, 3: 10, 4: 30}
 BREATH_PITCH_DEG = 1.5     # idle breathing amplitude
 BREATH_PERIOD_S = 4.0
-BOB_PITCH_DEG = 7          # conducting head bob amplitude during playback
+# Finale dance while MIMI plays the whole symphony (robot.dance_pose): a new move each measure, on the beat
+DANCE_BOUNCE_DEG = 8        # head dip on every beat
+DANCE_ROLL_DEG = 12         # head sway side to side
+DANCE_YAW_DEG = 10          # head looks against the body sway
+DANCE_BODY_YAW_DEG = 20     # body sway left and right
+DANCE_ANTENNA_RAD = 0.7     # antenna flaps
+BOB_PITCH_DEG = 7         # conducting head bob amplitude during playback
 DOA_TURN_GAIN = 0.5        # how much of the sound direction MIMI turns toward (0 = ignore sound)
 DOA_TURN_WHILE_LISTENING = False  # turning to voices while waiting for the baton moves the camera off the
                                   # plate and smears the video: the baton was missed with several people talking
