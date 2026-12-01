@@ -1,7 +1,8 @@
-"""Melodies, the comparator (deliberative layer) and the note synthesizer.
+"""Melodies on the plate and the note synthesizer.
 
-A melody is a list of Note(lane, start, beats). `start` counts beats from the start of the plate
-(measure m, beat b -> start = 4*m + b), so a whole-plate read and a one-measure target use the same type.
+A melody is a list of Note(start, lane, beats). `start` counts beats across the whole plate, staff after
+staff: staff s, measure m of that staff (0-3), beat b (0-3) -> start = 16*s + 4*m + b. So a whole-plate
+read, one staff and one measure all use the same type, and playing staffs 1-3 in a row is the song.
 """
 
 from dataclasses import dataclass
@@ -13,18 +14,30 @@ from . import config as C
 
 @dataclass(frozen=True, order=True)
 class Note:
-    start: int  # beat index from the left edge of the grid
+    start: int  # beat index across the plate (staff after staff)
     lane: int   # 0 = low C ... 7 = high C
-    beats: int  # 1 quarter, 2 half, 4 whole
+    beats: int  # 1 quarter, 2 half, 3 dotted half, 4 whole
 
     def __str__(self):
         return f"{C.PITCHES[self.lane]}@{self.start}x{self.beats}"
 
+    @property
+    def staff(self):
+        return self.start // C.BEATS_PER_STAFF
 
-def melody(notes, measure=0):
-    """Notes from config tuples (lane, beat_in_measure, beats), placed in a measure."""
-    offset = measure * C.BEATS_PER_MEASURE
-    return sorted(Note(offset + beat, lane, beats) for lane, beat, beats in notes)
+    @property
+    def measure(self):
+        """Measure across the plate, 0-11."""
+        return self.start // C.BEATS_PER_MEASURE
+
+
+def staff_first_beat(staff):
+    return staff * C.BEATS_PER_STAFF
+
+
+def in_staff(notes, staff):
+    lo = staff_first_beat(staff)
+    return sorted(n for n in notes if lo <= n.start < lo + C.BEATS_PER_STAFF)
 
 
 def in_measure(notes, measure):
@@ -32,13 +45,19 @@ def in_measure(notes, measure):
     return sorted(n for n in notes if lo <= n.start < lo + C.BEATS_PER_MEASURE)
 
 
+def seat_measure(staff, seat):
+    """The measure (across the plate) that seat 1-4 composes in this staff."""
+    return staff * C.MEASURES_PER_STAFF + seat - 1
+
+
 def to_text(notes):
     return " ".join(str(n) for n in sorted(notes)) or "(empty)"
 
 
-def parse_wizard_notes(text, measure):
-    """Wizard correction format, notes in order across the measure: 'E1 D1 C2', 'R' = rest beat.
-    'C' = low C, 'C5' or 'HC' = high C. Returns a list of Notes, or None if it does not parse."""
+def parse_wizard_notes(text, staff):
+    """Wizard correction of a whole staff, notes in order across its 16 beats: 'E1 D1 C2 R4 G4 ...'.
+    'R' or 'R2' = rest beats, 'C' = low C, 'C5' or 'HC' = high C, digits = beats (1-4).
+    Returns a list of Notes, or None if it does not parse or runs past the staff."""
     names = {"C": 0, "C4": 0, "D": 1, "E": 2, "F": 3, "G": 4, "A": 5, "B": 6, "C5": 7, "HC": 7}
     notes, beat = [], 0
     for token in text.upper().split():
@@ -51,68 +70,11 @@ def parse_wizard_notes(text, measure):
         if pitch not in names:
             return None
         beats = int(digits or 1)
-        notes.append(Note(measure * C.BEATS_PER_MEASURE + beat, names[pitch], beats))
+        if not 1 <= beats <= 4:
+            return None
+        notes.append(Note(staff_first_beat(staff) + beat, names[pitch], beats))
         beat += beats
-    return notes if beat <= C.BEATS_PER_MEASURE else None
-
-
-# ---------------------------------------------------------------- comparator
-
-@dataclass
-class Difference:
-    beat: int            # 1-4 inside the measure: the first beat that sounds different
-    kind: str            # "missing", "extra", "pitch", "duration"
-    target: Note | None  # the note that should sound at that beat
-    built: Note | None   # what was built there
-
-    @property
-    def seat(self):
-        return self.beat  # seat i owns beat i of the active measure (proposal 3.2)
-
-    def direction(self):
-        """'higher' / 'lower' / '' : how the TARGET compares with what was built."""
-        if self.kind == "pitch" and self.target and self.built:
-            return "higher" if self.target.lane > self.built.lane else "lower"
-        return ""
-
-    def length(self):
-        """'longer' / 'shorter' / '' : how the TARGET's duration compares with what was built."""
-        if self.kind == "duration" and self.target and self.built:
-            return "longer" if self.target.beats > self.built.beats else "shorter"
-        return ""
-
-
-def _sounding(notes, beat):
-    """(note that starts on this beat, note sounding on this beat) for a monophonic line."""
-    onset = next((n for n in notes if n.start == beat), None)
-    held = next((n for n in notes if n.start <= beat < n.start + n.beats), None)
-    return onset, held
-
-
-def compare(target, built, measure):
-    """None if the build matches the target in this measure, else the first Difference."""
-    target, built = in_measure(target, measure), in_measure(built, measure)
-    if target == built:
-        return None
-    offset = measure * C.BEATS_PER_MEASURE
-    for b in range(offset, offset + C.BEATS_PER_MEASURE):
-        t_on, t_held = _sounding(target, b)
-        b_on, b_held = _sounding(built, b)
-        if t_on == b_on and (t_held == b_held):
-            continue
-        beat = b - offset + 1
-        if t_held and not b_held:
-            return Difference(beat, "missing", t_held, None)
-        if b_held and not t_held:
-            return Difference(beat, "extra", None, b_held)
-        if t_held and b_held and t_held.lane != b_held.lane:
-            return Difference(beat, "pitch", t_held, b_held)
-        if t_held and b_held:
-            return Difference(beat, "duration", t_held, b_held)
-    # Same per-beat sound but different note lists (e.g. two notes stacked on one beat): first extra one
-    extra = sorted(set(built) - set(target)) or sorted(set(target) - set(built))
-    n = extra[0]
-    return Difference(n.start - offset + 1, "extra", None, n)
+    return notes if beat <= C.BEATS_PER_STAFF else None
 
 
 # ---------------------------------------------------------------- synthesizer

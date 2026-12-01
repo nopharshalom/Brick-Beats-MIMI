@@ -1,9 +1,9 @@
 """Draw a synthetic, perspective-distorted photo of the plate (markers + bricks) for testing the
 plate reader and --dry-run without the robot or real bricks.
 
-    python tools/make_test_plate.py "E1 D1 C2 | C1 D1 E1 F1 | G1 E1 C2 | G4" test_plate.jpg --baton orange
+    python tools/make_test_plate.py "E1 D1 C2 C1 D1 E1 F1 G4 R4 / G1 E1 C2 R4 A2 B2 C5 R3 / G4" test_plate.jpg --baton orange
 
-Measures are separated by '|' (tutorial | round 1 | round 2 | round 3), wizard note format (R = rest).
+Rows (staffs 1-3) are separated by '/', each in the wizard note format across its 16 beats (R = rest).
 """
 
 import argparse
@@ -16,14 +16,17 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from mimi import config as C  # noqa: E402
 from mimi.music import parse_wizard_notes  # noqa: E402
-from mimi.plate_reader import DEFAULT_COLORS, stud_to_px  # noqa: E402
+from mimi.plate_reader import DEFAULT_COLORS, note_cell_px, stud_to_px  # noqa: E402
+
+
+SIDE_SPILL_STUDS = 2.6  # how far a brick's side reaches past its cell in the flattened robot view (~3 measured)
 
 
 def hsv_to_bgr(hsv):
     return tuple(int(v) for v in cv2.cvtColor(np.uint8([[hsv]]), cv2.COLOR_HSV2BGR)[0, 0])
 
 
-def render(measures_text, baton=None):
+def render(rows_text, baton=None):
     side = (C.PLATE_STUDS + 2 * C.CANVAS_MARGIN_STUDS) * C.PX_PER_STUD
     img = np.full((side, side, 3), 200, np.uint8)  # table
     p = C.PX_PER_STUD
@@ -39,11 +42,22 @@ def render(measures_text, baton=None):
         cx, cy = (int(v) for v in stud_to_px(mx, my))
         img[cy - size // 2 - 8:cy + size - size // 2 + 8, cx - size // 2 - 8:cx + size - size // 2 + 8] = 255
         img[cy - size // 2:cy - size // 2 + size, cx - size // 2:cx - size // 2 + size] = marker
-    for m, text in enumerate(measures_text.split("|")):
-        for n in parse_wizard_notes(text.strip(), m) or []:
-            color = hsv_to_bgr(DEFAULT_COLORS[C.LANE_COLORS[n.lane]])
-            bx, by = (int(v) for v in stud_to_px(C.GRID_X0 + n.start, C.GRID_Y0 + (len(C.PITCHES) - 1 - n.lane) * C.STUDS_PER_LANE))
-            cv2.rectangle(img, (bx + 1, by + 1), (bx + n.beats * p - 2, by + C.STUDS_PER_LANE * p - 2), color, -1)
+    for staff, text in enumerate(rows_text.split("/")):
+        notes = parse_wizard_notes(text.strip(), staff)
+        if notes is None:
+            raise SystemExit(f"Row {staff + 1} does not parse or runs past 16 beats: {text.strip()!r}")
+        for n in notes:
+            h, s, v = DEFAULT_COLORS[C.LANE_COLORS[n.lane]]
+            if C.LANE_COLORS[n.lane] == "black":
+                v = 14  # as the robot camera sees a black brick (measured 11), well below BLACK_MAX_VALUE
+            color, side_color = hsv_to_bgr((h, s, v)), hsv_to_bgr((h, s, int(v * 0.8)))
+            bx, by = note_cell_px(n.start, n.lane)
+            # the brick's side, as MIMI's camera sees it from the top edge: smeared ~3 studs past its cell
+            spill = int(SIDE_SPILL_STUDS * p) * (1 if C.CAMERA_SIDE == "top" else -1)
+            cell_h = C.STUDS_PER_LANE * p
+            y_side = (by + cell_h, by + cell_h + spill) if spill > 0 else (by + spill, by)
+            cv2.rectangle(img, (bx + 1, min(y_side)), (bx + n.beats * p - 2, max(y_side)), side_color, -1)
+            cv2.rectangle(img, (bx + 1, by + 1), (bx + n.beats * p - 2, by + cell_h), color, -1)  # top face meets the side
     if baton:
         x, y, w, h = C.PLAY_SLOT_STUDS
         bx, by = (int(v) for v in stud_to_px(x, y))

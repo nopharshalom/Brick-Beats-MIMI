@@ -1,4 +1,5 @@
-"""Brick Beats with Maestro MIMI: run one 6-minute session.
+"""Brick Beats with Maestro MIMI: run one 6-minute free-compose session for 4 students.
+A live page with MIMI's captions and the three rows opens in the browser (http://localhost:8765).
 
     python run_mimi.py --session S01 --condition directed          # free Ollama models (Lab 3 setup)
     python run_mimi.py --session S02 --condition group --api       # OpenAI models + OpenAI voice
@@ -28,8 +29,10 @@ def main():
     parser.add_argument("--plate-image", help="with --dry-run or --sim: a photo used as every camera frame")
     parser.add_argument("--webcam", nargs="?", const=0, type=int, metavar="INDEX",
                         help="with --dry-run or --sim: use the laptop camera (default 0) as MIMI's camera")
-    parser.add_argument("--seed", type=int, default=None, help="melody choice seed (default: random)")
-    parser.add_argument("--start", default="greet", choices=["greet", "tutorial", "round1", "round2", "round3", "finale"])
+    parser.add_argument("--start", default="greet", choices=["greet", "round1", "round2", "round3", "finale"])
+    parser.add_argument("--no-display", action="store_true", help="no live caption / score page")
+    parser.add_argument("--no-browser", action="store_true", help="serve the live page but do not open a browser")
+    parser.add_argument("--display-port", type=int, default=8765, help="port of the live page (default 8765)")
     args = parser.parse_args()
     if (args.webcam is not None or args.plate_image) and not (args.dry_run or args.sim):
         parser.error("--webcam and --plate-image replace the robot camera: use them with --dry-run or --sim")

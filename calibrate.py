@@ -8,9 +8,10 @@
     python calibrate.py view --webcam            # any of the above with the laptop camera (no robot)
     python calibrate.py preview --webcam         # live camera window: found markers outlined, q to quit
 
-Calibration staircase for `colors`: put one 1x1 brick of each color in its own lane, lane i at
-beat i+1 of the plate (low C red on beat 1, D orange on beat 2, ... high C black on beat 8).
-Tune READ_PITCH / LISTEN_PITCH / GRID_* / PLAY_SLOT_STUDS in mimi/config.py until the outputs look right.
+Calibration staircase for `colors`: in row 1 (the staff nearest MIMI), put one 1x1 brick of each color in
+its own lane, lane i at beat i+1 (low C red on beat 1, D orange on beat 2, ... high C black on beat 8).
+Tune READ_PITCH / LISTEN_PITCH / GRID_X0 / STAFF_Y0 / PLAY_SLOT_STUDS in mimi/config.py until the outputs
+look right: in calib_rectified.jpg the grid lines of all three rows must sit on the stud rows.
 """
 
 import argparse
@@ -20,7 +21,7 @@ import time
 import cv2
 
 from mimi import config as C
-from mimi.music import to_text
+from mimi.music import in_staff, to_text
 from mimi.plate_reader import CALIBRATION_FILE, PlateReader, annotate
 
 
@@ -115,7 +116,7 @@ def main():
             warped, ok = reader.warp(frame)
             print("all 4 markers found" if ok else "NOT all markers found: move the head or the plate")
             if warped is not None:
-                read = reader.read(frame, list(range(C.MEASURES)))
+                read = reader.read(frame, list(range(C.STAFFS)))
                 cv2.imwrite("calib_rectified.jpg", annotate(warped, read.notes))
                 print("brick (baton) in PLAY slot:", read.baton)
                 print("saved calib_raw.jpg and calib_rectified.jpg: grid lines must sit on the stud rows")
@@ -148,11 +149,11 @@ def main():
         else:  # test
             previous = None
             for i in range(3):
-                read = reader.read(frame if i == 0 else next_frame(), list(range(C.MEASURES)), previous)
+                read = reader.read(frame if i == 0 else next_frame(), list(range(C.STAFFS)), previous)
                 previous = read.warped
                 print(f"read {i + 1}: conf {read.confidence:.2f}  hand/moving={read.hand_in_way}  baton={read.baton}")
-                for m in range(C.MEASURES):
-                    print(f"   measure {m}: {to_text([n for n in read.notes if n.start // C.BEATS_PER_MEASURE == m])}")
+                for s in range(C.STAFFS):
+                    print(f"   row {s + 1}: {to_text(in_staff(read.notes, s))}")
                 for issue in read.issues:
                     print("   issue:", issue)
     finally:

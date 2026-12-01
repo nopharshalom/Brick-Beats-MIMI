@@ -2,10 +2,11 @@
 
 Type a key and press Enter in the terminal:
     p   play request (same as the baton brick: use if the baton is not detected)
-    c   correct a misread plate: then type the active measure's notes, e.g.  E1 D1 C2   (R = rest beat)
+    c   correct a misread plate: then type the whole active row in order, e.g.  E1 D1 C2 R4 G4 ...
+        (R = rest beat, digits = beats 1-4; 16 beats per row, seat 1's measure first)
     x   mark the last plate read as WRONG (no correction) - for read accuracy
     r   repeat the last instruction
-    n   next: skip ahead (end the tutorial step / round now, if time runs short)
+    n   next: stop building now (MIMI reads the row as it is)
     f   FAILSAFE: stop, neutral pose, wait
     g   go: leave FAILSAFE and continue
     q   quit (finale skipped, logs kept)
@@ -35,7 +36,7 @@ class Wizard(threading.Thread):
                 continue
             k, rest = key[0].lower(), key[1:].strip()
             if k == "c":
-                notes = rest or input("[wizard] notes in the active measure (e.g. E1 D1 C2, R = rest): ").strip()
+                notes = rest or input("[wizard] the whole active row in order (e.g. E1 D1 C2 R4 G4, R = rest): ").strip()
                 self.log.event("wizard", key="c", notes=notes)
                 self.commands.put(("c", notes))
             elif k == "x":  # only a log mark: the last read was wrong

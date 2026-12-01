@@ -3,8 +3,9 @@
     1. find the 4 ArUco markers and warp the frame to a top-down image in stud units
     2. classify every stud cell of the note grid in HSV (empty white / one of 8 calibrated colors / unknown)
     3. color runs inside a pitch lane become notes (1 stud = 1 beat)
-    4. confidence = share of cells in the measures we care about that were read cleanly
+    4. confidence = share of cells in the staffs we care about that were read cleanly
     5. low confidence -> the VLM gets the rectified, labelled plate for a second opinion
+The plate holds three staffs stacked down it (config STAFF_Y0), one per round, 16 beats each.
 
 Also: is the baton (any brick) in the PLAY slot, and is a hand in the way (markers hidden or the image moving).
 """
@@ -123,11 +124,14 @@ class PlateReader:
         return cv2.warpPerspective(frame, H, self.canvas_size), ok
 
     def column_runs(self, hsv, col):
-        """Bricks seen in one beat column of the flattened image, as [(lane, top-face HSV, run length in studs)].
+        """Bricks seen in one beat column (0-15) of the flattened image, through all three staffs, as
+        [(staff, lane, top-face HSV, run length in studs)].
         The camera sees each brick at an angle, so its color spills over the cells beyond it (away from the
-        camera). The run's end nearest the camera is the brick's cell; its far end is the brick's top face."""
+        camera), across a staff gap and into the next staff if the brick sits low. So the whole column is
+        scanned in one piece, and each run belongs to the staff where its near end (the brick's cell) is:
+        the spill of a brick in staff 1 is never read as a brick in staff 2."""
         p, lanes, spl = C.PX_PER_STUD, len(C.PITCHES), C.STUDS_PER_LANE
-        grid_top, grid_bottom = C.GRID_Y0, C.GRID_Y0 + lanes * spl
+        grid_top, grid_bottom = C.STAFF_Y0[0], C.STAFF_Y0[-1] + lanes * spl
         from_top = C.CAMERA_SIDE == "top"
         y_lo = grid_top - 0.5 if from_top else grid_top - C.BRICK_SPILL_STUDS
         y_hi = grid_bottom + C.BRICK_SPILL_STUDS if from_top else grid_bottom + 0.5
@@ -164,14 +168,13 @@ class PlateReader:
                     near = y_lo + (start + solid[0]) / p - C.NEAR_FACE_OFFSET_STUDS
                 else:
                     near = y_lo + (start + solid[-1] + 1) / p + C.NEAR_FACE_OFFSET_STUDS - spl
-                k = int(round(near - grid_top))
+                bias = 0.0
                 # length from the cell edge, without the haze in front of it (for the "two bricks" check)
                 length = (end - start - solid[0]) / p + C.NEAR_FACE_OFFSET_STUDS if from_top \
                     else (start + solid[-1] + 1 - start) / p + C.NEAR_FACE_OFFSET_STUDS
             else:
                 near = y_lo + (start if from_top else end - spl * p) / p  # top edge of the brick's cell
-                k = int(round(near - grid_top - 0.2))                      # cell rows from the top of the grid
-            lane = lanes - 1 - k // spl if 0 <= k < lanes * spl else None
+                bias = 0.2
             # the top face, staying clear of the brick's far edge and the shadow beyond it
             edge = max(1, int(0.2 * p))
             if from_top:
@@ -183,17 +186,21 @@ class PlateReader:
                 s0 = start + solid[0] if from_top else start + solid[-1] - p
                 face = rows[max(start, s0):min(end, s0 + p)]
             face = hsv_center(face, axis=0)
-            # Camera blur moves the run's near end by up to about half a stud, which can tip a brick into the
-            # neighbouring row. Each row has one brick color, so when the color's own row is that close, use it.
-            # A brick a whole row off (a real building mistake) is still read where it is.
+            # Which staff and lane the brick's cell is in. Camera blur moves the run's near end by up to about
+            # half a stud, which can tip a brick into the neighbouring row. Each row has one brick color, so when
+            # the color's own row is that close, use it. A brick a whole row off (a real building mistake) is
+            # still read where it is.
             color = self.classify(face)[0]
-            if color in C.LANE_COLORS:
-                color_lane = C.LANE_COLORS.index(color)
-                if abs(near - grid_top - (lanes - 1 - color_lane) * spl) <= C.LANE_SNAP_STUDS:
+            color_lane = C.LANE_COLORS.index(color) if color in C.LANE_COLORS else None
+            for staff, top in enumerate(C.STAFF_Y0):
+                rel = near - top - bias  # studs below this staff's top line
+                k = int(round(rel))
+                lane = lanes - 1 - k // spl if 0 <= k < lanes * spl else None
+                if color_lane is not None and abs(rel - (lanes - 1 - color_lane) * spl) <= C.LANE_SNAP_STUDS:
                     lane = color_lane
-            if lane is None:
-                continue
-            found.append((lane, face, length))
+                if lane is not None:
+                    found.append((staff, lane, face, length))
+                    break
         return found
 
     @staticmethod
@@ -246,69 +253,75 @@ class PlateReader:
         return best, best_d
 
     def cell_grid(self, warped, frame=None):
-        """labels[lane][beat_column] for the whole note grid, from the color runs in each beat column."""
+        """labels[lane][beat_column] for all three staffs (column = staff * 16 + beat in staff), from the color
+        runs in each beat column."""
         hsv = cv2.cvtColor(warped, cv2.COLOR_BGR2HSV)
         lanes = len(C.PITCHES)
-        columns = C.MEASURES * C.BEATS_PER_MEASURE
+        columns = C.STAFFS * C.BEATS_PER_STAFF
         labels = [[EMPTY] * columns for _ in range(lanes)]
         bad = [[False] * columns for _ in range(lanes)]
         longest = C.LONGEST_ONE_BRICK_RUN_STUDS
-        for col in range(columns):
-            for lane, face, length in self.column_runs(hsv, col):
+        for col in range(C.BEATS_PER_STAFF):
+            for staff, lane, face, length in self.column_runs(hsv, col):
                 label = self.classify(face)[0]
                 if label == EMPTY:  # a colored side with a washed-out top: still a brick, color unknown
                     label = UNKNOWN
-                labels[lane][col] = label
+                c = staff * C.BEATS_PER_STAFF + col
+                labels[lane][c] = label
                 # a run much longer than one brick plus its spill = two bricks touching in this column
-                bad[lane][col] = label in (UNKNOWN, DARK) or length > longest
+                bad[lane][c] = label in (UNKNOWN, DARK) or length > longest
         return labels, bad
 
     def staircase_faces(self, warped):
-        """Top-face HSV of the calibration staircase (lane i at beat i+1), for calibrate.py colors."""
+        """Top-face HSV of the calibration staircase (lane i at beat i+1 of staff 1), for calibrate.py colors."""
         hsv = cv2.cvtColor(warped, cv2.COLOR_BGR2HSV)
         faces = {}
         for lane in range(len(C.PITCHES)):
-            runs = [face for run_lane, face, _ in self.column_runs(hsv, lane) if run_lane == lane]
+            runs = [face for staff, run_lane, face, _ in self.column_runs(hsv, lane) if staff == 0 and run_lane == lane]
             faces[lane] = runs[0] if runs else None
         return faces
 
     # ------------------------------------------------------------ notes
 
-    def notes_from_cells(self, labels, bad, measures):
-        """Color runs inside each lane -> notes. Returns (notes, clean_fraction, issues)."""
+    def notes_from_cells(self, labels, bad, staffs):
+        """Color runs inside each lane of the given staffs -> notes. Returns (notes, clean_fraction, issues).
+        A run may cross a measure line (a long brick placed over it), but never a staff."""
         notes, issues = [], []
         checked = set()
-        for m in measures:
-            lo = m * C.BEATS_PER_MEASURE
+        where = lambda c: (f"staff {c // C.BEATS_PER_STAFF + 1}, measure {c % C.BEATS_PER_STAFF // C.BEATS_PER_MEASURE + 1}, "  # noqa: E731
+                           f"beat {c % C.BEATS_PER_MEASURE + 1}")
+        for s in staffs:
+            lo, hi = s * C.BEATS_PER_STAFF, (s + 1) * C.BEATS_PER_STAFF
             for lane, row in enumerate(labels):
                 col = lo
-                while col < lo + C.BEATS_PER_MEASURE:
+                while col < hi:
                     checked.add((lane, col))
                     if row[col] == EMPTY:
                         col += 1
                         continue
                     end = col
-                    while end + 1 < lo + C.BEATS_PER_MEASURE and row[end + 1] == row[col]:
+                    while end + 1 < hi and row[end + 1] == row[col]:
                         end += 1
                         checked.add((lane, end))
                     length = end - col + 1
                     if row[col] != C.LANE_COLORS[lane] and row[col] not in (UNKNOWN, DARK):
-                        issues.append(f"{row[col]} brick in the {C.PITCHES[lane]} lane at beat {col - lo + 1}")
+                        issues.append(f"{row[col]} brick in the {C.PITCHES[lane]} lane at {where(col)}")
                         if C.COLOR_ROW_MISMATCH_IS_MISREAD:
                             for c in range(col, end + 1):
                                 bad[lane][c] = True
-                    # bricks are 1, 2 or 4 studs long; a run of 3 is two same-colored bricks side by side
-                    parts = {1: [1], 2: [2], 3: [3], 4: [4]}[length]  # one brick per run (1x1 ... 1x4)
+                    # bricks are 1-4 studs long: a longer run is same-colored bricks end to end
                     start = col
-                    for beats in parts:
+                    while length > 0:
+                        beats = min(4, length)
                         notes.append(Note(start, lane, beats))
                         start += beats
+                        length -= beats
                     col = end + 1
         # a melody is one line: two notes sounding on the same beat means a misread or a stray brick
         for n in notes:
             for other in notes:
                 if other is not n and other.start <= n.start < other.start + other.beats and other.lane != n.lane:
-                    issues.append(f"two notes on beat {n.start % C.BEATS_PER_MEASURE + 1}")
+                    issues.append(f"two notes at {where(n.start)}")
                     bad[n.lane][n.start] = True
         occupied = [(l, c) for (l, c) in checked if labels[l][c] != EMPTY]
         n_bad = sum(bad[l][c] for (l, c) in checked)
@@ -333,13 +346,13 @@ class PlateReader:
 
     # ------------------------------------------------------------ public
 
-    def read(self, frame, measures, previous_warped=None):
-        """One frame -> PlateRead for the given measures (0 = tutorial ... 3 = round 3)."""
+    def read(self, frame, staffs, previous_warped=None):
+        """One frame -> PlateRead for the given staffs (0 = round 1's staff ... 2 = round 3's)."""
         warped, markers_ok = self.warp(frame)
         if warped is None:
             return PlateRead(issues=["plate markers not found"])
         labels, bad = self.cell_grid(warped, frame)
-        notes, confidence, issues = self.notes_from_cells(labels, bad, measures)
+        notes, confidence, issues = self.notes_from_cells(labels, bad, staffs)
         moving = False
         if previous_warped is not None:
             diff = cv2.absdiff(cv2.cvtColor(warped, cv2.COLOR_BGR2GRAY), cv2.cvtColor(previous_warped, cv2.COLOR_BGR2GRAY))
@@ -355,47 +368,57 @@ class PlateReader:
 
 # ---------------------------------------------------------------- drawing and VLM second opinion
 
-def annotate(warped, notes=(), active_measure=None):
-    """Grid lines, pitch labels and beat numbers on the rectified plate (for the VLM and the log)."""
+def note_cell_px(start, lane):
+    """Top-left pixel of the cell where a note at plate beat `start` in `lane` begins (rectified image)."""
+    staff, beat = divmod(start, C.BEATS_PER_STAFF)
+    return (int(v) for v in stud_to_px(C.GRID_X0 + beat * C.STUDS_PER_BEAT,
+                                       C.STAFF_Y0[staff] + (len(C.PITCHES) - 1 - lane) * C.STUDS_PER_LANE))
+
+
+def annotate(warped, notes=(), active_staff=None):
+    """Grid lines, pitch labels and beat numbers of the three staffs on the rectified plate (for the VLM
+    and the log). The active staff is outlined in magenta; read notes are boxed in black."""
     img = warped.copy()
     p, lanes = C.PX_PER_STUD, len(C.PITCHES)
-    cols = C.MEASURES * C.BEATS_PER_MEASURE
-    x0, y0 = (int(v) for v in stud_to_px(C.GRID_X0, C.GRID_Y0))
-    for lane in range(lanes + 1):
-        y = y0 + lane * C.STUDS_PER_LANE * p
-        cv2.line(img, (x0, y), (x0 + cols * p, y), (90, 90, 90), 1)
-    for col in range(cols + 1):
-        x = x0 + col * p
-        thick = 3 if col % C.BEATS_PER_MEASURE == 0 else 1
-        cv2.line(img, (x, y0), (x, y0 + lanes * C.STUDS_PER_LANE * p), (90, 90, 90), thick)
-        if col < cols:
-            cv2.putText(img, str(col % C.BEATS_PER_MEASURE + 1), (x + 4, y0 - 6), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 0, 0), 1)
-    for lane in range(lanes):
-        y = y0 + (lanes - 1 - lane) * C.STUDS_PER_LANE * p + C.STUDS_PER_LANE * p // 2 + 5
-        cv2.putText(img, C.PITCHES[lane], (x0 - 34, y), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 0, 0), 1)
-    if active_measure is not None:
-        ax = x0 + active_measure * C.BEATS_PER_MEASURE * p
-        cv2.rectangle(img, (ax, y0), (ax + C.BEATS_PER_MEASURE * p, y0 + lanes * C.STUDS_PER_LANE * p), (255, 0, 255), 2)
+    cols, h = C.BEATS_PER_STAFF, lanes * C.STUDS_PER_LANE * p
+    for staff, top in enumerate(C.STAFF_Y0):
+        x0, y0 = (int(v) for v in stud_to_px(C.GRID_X0, top))
+        for lane in range(lanes + 1):
+            y = y0 + lane * C.STUDS_PER_LANE * p
+            cv2.line(img, (x0, y), (x0 + cols * p, y), (90, 90, 90), 1)
+        for col in range(cols + 1):
+            x = x0 + col * p
+            thick = 3 if col % C.BEATS_PER_MEASURE == 0 else 1
+            cv2.line(img, (x, y0), (x, y0 + h), (90, 90, 90), thick)
+            if col < cols:
+                cv2.putText(img, str(col % C.BEATS_PER_MEASURE + 1), (x + 4, y0 - 6), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 0, 0), 1)
+        for lane in range(lanes):
+            y = y0 + (lanes - 1 - lane) * C.STUDS_PER_LANE * p + C.STUDS_PER_LANE * p // 2 + 5
+            cv2.putText(img, C.PITCHES[lane], (x0 - 34, y), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 0, 0), 1)
+        cv2.putText(img, f"staff {staff + 1}", (x0 + cols * p + 6, y0 + 14), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 0, 0), 1)
+        if staff == active_staff:
+            cv2.rectangle(img, (x0, y0), (x0 + cols * p, y0 + h), (255, 0, 255), 2)
     for n in notes:
-        x = x0 + n.start * p
-        y = y0 + (lanes - 1 - n.lane) * C.STUDS_PER_LANE * p
+        x, y = note_cell_px(n.start, n.lane)
         cv2.rectangle(img, (x + 2, y + 2), (x + n.beats * p - 2, y + C.STUDS_PER_LANE * p - 2), (0, 0, 0), 2)
     return img
 
 
-def vlm_second_opinion(warped, measure):
-    """Ask the VLM to read one measure of the rectified plate. Returns a list of Notes or None."""
+def vlm_second_opinion(warped, staff):
+    """Ask the VLM to read one staff of the rectified plate. Returns a list of Notes or None."""
     pitch_list = ", ".join(f"{p} ({c})" for p, c in zip(C.PITCHES, C.LANE_COLORS))
     prompt = (
-        "This is a top-down photo of a LEGO music board. The grid has 8 rows (pitch lanes), labelled on "
-        f"the left from bottom to top: {pitch_list}. Columns are beats, numbered 1-4 in each measure; "
-        "thick lines separate measures. A brick's length is its duration: 1 column = 1 beat, "
-        "2 columns = 2 beats, 3 columns = 3 beats, 4 columns = 4 beats. Ignore hands, shadows and anything outside the grid.\n"
-        f"Read ONLY the measure outlined in magenta (measure {measure + 1}).\n"
+        "This is a top-down photo of a LEGO music board with three staffs stacked from top to bottom. Each staff "
+        f"has 8 rows (pitch lanes), labelled on its left from bottom to top: {pitch_list}. Columns are beats: "
+        "16 per staff, numbered 1-4 in each of its 4 measures; thick lines separate measures. A brick's length "
+        "is its duration: 1 column = 1 beat ... 4 columns = 4 beats. A brick's colored side can smear down over "
+        "the rows below it: the brick is in the row where its color starts. Ignore hands, shadows and anything "
+        "outside the staff.\n"
+        f"Read ONLY the staff outlined in magenta (staff {staff + 1}). Count beats 1-16 across that staff.\n"
         'Reply with only JSON: {"notes": [{"pitch": "E4", "beat": 1, "beats": 1}, ...]} '
-        "listing every brick in that measure from left to right; empty list if there are none.")
+        "listing every brick in that staff from left to right; empty list if there are none.")
     try:
-        reply = ask(VLM_MODEL, [{"role": "user", "content": images_content([annotate(warped, active_measure=measure)], prompt)}],
+        reply = ask(VLM_MODEL, [{"role": "user", "content": images_content([annotate(warped, active_staff=staff)], prompt)}],
                     timeout=C.VLM_TIMEOUT_S)
     except Exception as error:
         print(f"  (VLM unavailable: {error})")
@@ -412,7 +435,7 @@ def vlm_second_opinion(warped, measure):
             beat, beats = int(item["beat"]), int(item["beats"])
         except (KeyError, TypeError, ValueError):
             return None
-        if pitch is None or not 1 <= beat <= C.BEATS_PER_MEASURE or beats not in C.DURATION_WORDS:
+        if pitch is None or not 1 <= beat <= C.BEATS_PER_STAFF or beats not in C.DURATION_WORDS:
             return None
-        notes.append(Note(measure * C.BEATS_PER_MEASURE + beat - 1, C.PITCHES.index(pitch), beats))
+        notes.append(Note(staff * C.BEATS_PER_STAFF + beat - 1, C.PITCHES.index(pitch), beats))
     return sorted(notes)

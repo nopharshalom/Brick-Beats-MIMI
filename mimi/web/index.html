@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Brick Beats Live</title>
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #FFFFFF;
+    --panel: #FFFFFF;
+    --ink: #1F1D1A;
+    --muted: #6B6760;
+    --line: #DAD6CC;
+    --line-strong: #B3AEA2;
+    --cell: #FBFAF7;
+    --accent: #7A3FD1;
+    --accent-soft: #EFE6FB;
+    --timer: #2E7D4F;
+    --timer-low: #C2410C;
+    --shadow: 0 1px 2px rgba(31, 29, 26, .06), 0 4px 16px rgba(31, 29, 26, .06);
+    --label-w: 9.5rem;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    padding: 1.25rem 1.5rem;
+    min-height: 100vh;
+  }
+  header { display: flex; align-items: center; gap: 1rem; }
+  .brand { font-weight: 700; font-size: 1.15rem; letter-spacing: .01em; }
+  .brand span { color: var(--muted); font-weight: 500; }
+  .phase {
+    margin-left: auto; font-weight: 600; font-size: 1.05rem;
+    padding: .35rem .9rem; border-radius: 999px; background: var(--accent-soft); color: var(--accent);
+  }
+  .conn { font-size: .85rem; color: var(--muted); }
+
+  /* caption: what MIMI is saying, the biggest thing on screen */
+  .caption {
+    background: var(--panel); border-radius: 18px; box-shadow: var(--shadow); border: 1px solid var(--line);
+    padding: 1.1rem 1.5rem; display: flex; gap: 1.1rem; align-items: center; min-height: 6.5rem;
+  }
+  .avatar {
+    flex: none; width: 3.6rem; height: 3.6rem; border-radius: 50%; background: var(--accent);
+    display: grid; place-items: center; color: #fff; font-weight: 800; font-size: 1.05rem; letter-spacing: .04em;
+  }
+  .avatar.talking { animation: pulse 1s ease-in-out infinite; }
+  @keyframes pulse { 50% { transform: scale(1.07); } }
+  .caption-text { font-size: clamp(1.6rem, 3.1vw, 2.6rem); font-weight: 600; line-height: 1.2; }
+  .caption-text.stale { color: var(--muted); }
+  .caption-text.fresh { animation: rise .35s ease-out; }
+  @keyframes rise { from { opacity: 0; transform: translateY(6px); } }
+
+  .timer { display: none; align-items: center; gap: .9rem; }
+  .timer.on { display: flex; }
+  .timer-bar { flex: 1; height: .7rem; border-radius: 999px; background: var(--line); overflow: hidden; }
+  .timer-fill { height: 100%; width: 100%; background: var(--timer); border-radius: 999px; }
+  .timer-fill.low { background: var(--timer-low); }
+  .timer-text { font-variant-numeric: tabular-nums; font-weight: 700; font-size: 1.35rem; min-width: 4.2rem; text-align: right; }
+
+  /* the score: three staffs */
+  .score { display: flex; flex-direction: column; gap: .9rem; flex: 1; }
+  .staff {
+    background: var(--panel); border-radius: 16px; box-shadow: var(--shadow); padding: .7rem 1rem .8rem;
+    border: 3px solid var(--line); transition: border-color .3s, opacity .3s;
+  }
+  .staff.active { border-color: var(--accent); }
+  .staff.dim { opacity: .55; }
+  .staff-head { display: grid; grid-template-columns: var(--label-w) 1fr; align-items: end; margin-bottom: .3rem; }
+  .staff-title { font-weight: 700; font-size: 1.05rem; }
+  .seats { display: grid; grid-template-columns: repeat(4, 1fr); }
+  .seats div { text-align: center; font-size: .9rem; color: var(--muted); font-weight: 600; }
+  .staff-body { display: grid; grid-template-columns: var(--label-w) 1fr; }
+  .lanes { display: grid; grid-template-rows: repeat(8, 1fr); }
+  .lane-label { display: flex; align-items: center; gap: .45rem; font-size: .88rem; color: var(--muted); padding-right: .5rem; white-space: nowrap; }
+  .chip { width: .85rem; height: .85rem; border-radius: 3px; flex: none; box-shadow: 0 0 0 1px var(--line-strong); }
+  .grid-wrap { position: relative; }
+  .grid {
+    display: grid; grid-template-columns: repeat(16, 1fr); grid-template-rows: repeat(8, minmax(1.15rem, 1fr));
+    background: var(--cell); border: 1px solid var(--line-strong); border-radius: 6px; position: relative;
+  }
+  .cell { border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+  .cell.measure-end { border-right: 2px solid var(--line-strong); }
+  .cell.last-col { border-right: none; }
+  .cell.last-row { border-bottom: none; }
+  .brick {
+    margin: 2px; border-radius: 5px; display: flex; align-items: center; padding-left: .35rem;
+    font-size: .78rem; font-weight: 700; z-index: 1; transition: transform .15s;
+    box-shadow: 0 0 0 1px var(--line-strong), inset 0 -3px 0 rgba(0, 0, 0, .18);  /* outline keeps black visible */
+  }
+  .brick.sounding { transform: scale(1.12); box-shadow: 0 0 0 3px var(--ink), inset 0 -3px 0 rgba(0, 0, 0, .18); z-index: 2; }
+  .brick.new { animation: pop .35s ease-out; }
+  @keyframes pop { from { transform: scale(.6); opacity: 0; } }
+  .playhead {
+    position: absolute; top: -4px; bottom: -4px; width: 4px; margin-left: -2px; border-radius: 2px;
+    background: var(--accent); display: none; z-index: 3; pointer-events: none;
+  }
+
+  /* legend */
+  .legend { display: flex; flex-wrap: wrap; gap: .5rem .9rem; justify-content: center; }
+  .legend-item { display: flex; align-items: center; gap: .45rem; font-size: 1rem; font-weight: 600; }
+  .legend-item .chip { width: 1.4rem; height: 1.4rem; border-radius: 5px; }
+  .legend-item span.sub { color: var(--muted); font-weight: 500; }
+
+  @media (max-width: 760px) {
+    body { padding: 1rem; }
+    :root { --label-w: 3.2rem; }
+    .brand span, .conn { display: none; }
+    .lane-label .word { display: none; }
+    .brick { font-size: .62rem; padding-left: .15rem; }
+  }
+</style>
+</head>
+<body>
+  <header>
+    <div class="brand">Brick Beats <span>with Maestro MIMI</span></div>
+    <div class="phase" id="phase">Welcome</div>
+    <div class="conn" id="conn">connecting…</div>
+  </header>
+
+  <section class="caption" aria-live="polite">
+    <div class="avatar" id="avatar">MIMI</div>
+    <div class="caption-text" id="caption">…</div>
+  </section>
+
+  <section class="timer" id="timer" aria-label="Time left to compose">
+    <div class="timer-bar"><div class="timer-fill" id="timer-fill"></div></div>
+    <div class="timer-text" id="timer-text">0:00</div>
+  </section>
+
+  <main class="score" id="score"></main>
+
+  <footer class="legend" id="legend"></footer>
+
+<script>
+(() => {
+  let cfg = null, state = null, clockOffset = 0, built = false, lastCaptionAt = 0;
+  const known = new Set();          // bricks already shown, so only new ones pop in
+  const $ = (id) => document.getElementById(id);
+  const now = () => Date.now() / 1000 + clockOffset;
+
+  function textColor(hex) {
+    const n = parseInt(hex.slice(1), 16), r = n >> 16, g = (n >> 8) & 255, b = n & 255;
+    return (0.299 * r + 0.587 * g + 0.114 * b) > 150 ? "#1F1D1A" : "#FFFFFF";
+  }
+  const shortName = (lane) => cfg.pitches[lane].replace("4", "").replace("C5", "C'");
+
+  function buildScore() {
+    const score = $("score");
+    score.innerHTML = "";
+    for (let s = 0; s < cfg.staffs; s++) {
+      const staff = document.createElement("section");
+      staff.className = "staff";
+      staff.id = "staff-" + s;
+      let seats = "";
+      for (let i = 1; i <= cfg.seats; i++) seats += `<div>Seat ${i}</div>`;
+      staff.innerHTML = `
+        <div class="staff-head"><div class="staff-title">Row ${s + 1}</div><div class="seats">${seats}</div></div>
+        <div class="staff-body">
+          <div class="lanes"></div>
+          <div class="grid-wrap"><div class="grid"></div><div class="playhead"></div></div>
+        </div>`;
+      const lanes = staff.querySelector(".lanes"), grid = staff.querySelector(".grid");
+      for (let lane = 7; lane >= 0; lane--) {
+        const label = document.createElement("div");
+        label.className = "lane-label";
+        label.innerHTML = `<span class="chip" style="background:${cfg.hex[lane]}"></span>${cfg.words[lane]}<span class="word">&nbsp;· ${cfg.colors[lane]}</span>`;
+        lanes.appendChild(label);
+        for (let b = 0; b < cfg.beats_per_staff; b++) {
+          const cell = document.createElement("div");
+          cell.className = "cell" + ((b + 1) % cfg.beats_per_measure === 0 ? " measure-end" : "")
+            + (b === cfg.beats_per_staff - 1 ? " last-col" : "") + (lane === 0 ? " last-row" : "");
+          cell.style.gridColumn = b + 1;
+          cell.style.gridRow = 8 - lane;
+          grid.appendChild(cell);
+        }
+      }
+      score.appendChild(staff);
+    }
+    const legend = $("legend");
+    legend.innerHTML = "";
+    for (let lane = 0; lane < cfg.pitches.length; lane++) {
+      legend.insertAdjacentHTML("beforeend",
+        `<div class="legend-item"><span class="chip" style="background:${cfg.hex[lane]}"></span>${cfg.words[lane]} <span class="sub">${cfg.colors[lane]}</span></div>`);
+    }
+    built = true;
+  }
+
+  function renderBricks() {
+    for (let s = 0; s < cfg.staffs; s++) {
+      const grid = document.querySelector(`#staff-${s} .grid`);
+      grid.querySelectorAll(".brick").forEach((b) => b.remove());
+      for (const [start, lane, beats] of state.staffs[s]) {
+        const key = `${start}-${lane}-${beats}`;
+        const brick = document.createElement("div");
+        brick.className = "brick" + (known.has(key) ? "" : " new");
+        known.add(key);
+        brick.dataset.start = start;
+        brick.dataset.beats = beats;
+        brick.style.gridColumn = `${start - s * cfg.beats_per_staff + 1} / span ${beats}`;
+        brick.style.gridRow = 8 - lane;
+        brick.style.background = cfg.hex[lane];
+        brick.style.color = textColor(cfg.hex[lane]);
+        brick.textContent = shortName(lane);
+        brick.title = `${cfg.words[lane]} (${cfg.colors[lane]}), ${beats} beat${beats > 1 ? "s" : ""}`;
+        grid.appendChild(brick);
+      }
+    }
+  }
+
+  function render() {
+    if (!built) buildScore();
+    $("phase").textContent = state.phase;
+    const cap = $("caption");
+    if (state.caption_at !== lastCaptionAt) {
+      lastCaptionAt = state.caption_at;
+      cap.textContent = state.caption || "…";
+      cap.classList.remove("fresh"); void cap.offsetWidth; cap.classList.add("fresh");
+    }
+    for (let s = 0; s < cfg.staffs; s++) {
+      const el = $("staff-" + s);
+      el.classList.toggle("active", state.active === s);
+      el.classList.toggle("dim", state.active !== null && state.active !== s && !state.playing);
+    }
+    renderBricks();
+    $("timer").classList.toggle("on", !!state.timer);
+  }
+
+  function tick() {
+    if (state) {
+      // timer
+      if (state.timer) {
+        const left = Math.max(0, state.timer.ends_at - now());
+        const fill = $("timer-fill");
+        fill.style.width = (100 * left / state.timer.total) + "%";
+        fill.classList.toggle("low", left <= 15);
+        const secs = Math.ceil(left);
+        $("timer-text").textContent = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`;
+      }
+      // caption fades to grey once MIMI has been quiet for a while
+      const quiet = now() - state.caption_at > 8;
+      $("caption").classList.toggle("stale", quiet);
+      $("avatar").classList.toggle("talking", !quiet && now() - state.caption_at < 3);
+      // playhead and the sounding brick while MIMI plays
+      document.querySelectorAll(".playhead").forEach((p) => (p.style.display = "none"));
+      document.querySelectorAll(".brick.sounding").forEach((b) => b.classList.remove("sounding"));
+      if (state.playing) {
+        const p = state.playing, beat = (now() - p.started_at) * p.tempo / 60;
+        if (beat >= 0 && beat < p.total_beats) {
+          const abs = p.first_beat + beat, s = Math.floor(abs / cfg.beats_per_staff);
+          const head = document.querySelector(`#staff-${s} .playhead`);
+          if (head) {
+            head.style.display = "block";
+            head.style.left = (100 * (abs - s * cfg.beats_per_staff) / cfg.beats_per_staff) + "%";
+          }
+          document.querySelectorAll(`#staff-${s} .brick`).forEach((b) => {
+            const st = +b.dataset.start, bt = +b.dataset.beats;
+            if (abs >= st && abs < st + bt) b.classList.add("sounding");
+          });
+        }
+      }
+    }
+    requestAnimationFrame(tick);
+  }
+
+  function connect() {
+    const events = new EventSource("/events");
+    events.onopen = () => ($("conn").textContent = "live");
+    events.onerror = () => ($("conn").textContent = "reconnecting…");
+    events.onmessage = (e) => {
+      const msg = JSON.parse(e.data);
+      clockOffset = msg.now - Date.now() / 1000;
+      state = msg.state;
+      cfg = state.config;
+      render();
+    };
+  }
+  connect();
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>

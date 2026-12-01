@@ -7,59 +7,34 @@ live in calibration.json, written by calibrate.py.
 # ---------------------------------------------------------------- robot connection
 ROBOT_IP = "192.168.8.187"  # same robot as Lab 3; change if it moved
 
-# ---------------------------------------------------------------- FSM variables (proposal 6.2)
-MAX_PLAYBACKS = 3          # build playbacks allowed per Echo round
-ROUND_TIMEOUT_S = 60       # seconds to match, counted from the end of the second target playback
+# ---------------------------------------------------------------- game (free compose, 4 students, 6 minutes)
+# Three rounds, one staff each. Seat i composes measure i of that round's staff; MIMI reads the staff,
+# plays it back and comments on it. The finale plays all three staffs (12 measures) with the dance.
+GAME_LENGTH_S = 360        # target length of the whole game, greeting to goodbye
+FINALE_RESERVE_S = 50      # kept free at the end for the finale (reading + 32 s of music + goodbye)
+ROUND_OVERHEAD_S = 30      # per round, outside building: intro, reading, 11 s playback, comment
+BUILD_MIN_S, BUILD_MAX_S = 35, 75  # each round's build time is the time left, shared, kept in this range
+TIME_WARNING_S = 15        # "15 seconds left!" (only when the round's build time is longer than twice this)
 TEMPO_BPM = 90
 READ_CONFIDENCE_MIN = 0.80  # below this, the plate read goes to the VLM for a second opinion
 VLM_TIMEOUT_S = 15.0        # no VLM answer by then: keep the color read (local gemma3 took 50-70 s)
-LLM_TIMEOUT_S = 2.0        # hint must arrive within this, else the template fallback is said
-STARS_TO_WIN = 2           # of 3 rounds -> "Orchestra Graduates"
-REPLAY_TARGET_AFTER_MISMATCH = True  # play MIMI's melody once more after a mismatch (LO3: compare by ear)
-# Fading color hints, said after the first playback of MIMI's melody, so pure listening is the last step:
-#   "all"   every brick's color (and "long" for longer notes), "first"  only the first brick, "none"  by ear
-COLOR_HINTS = {1: "all", 2: "first", 3: "none"}
-# When the team is stuck: from this wrong try on (1 = the first mismatch), MIMI names the brick that
-# belongs at the first different beat ("try a long red brick on beat 3") instead of a listening hint.
-SUGGEST_BRICK_FROM_TRY = 2
+LLM_TIMEOUT_S = 2.0        # MIMI's comment must be ready this long after the playback ends, else the template
+MAX_COMMENT_WORDS = 18
 
 # ---------------------------------------------------------------- music
-# Pitch lanes from the bottom of the plate (lane 0) to the top (lane 7). Fig. 1b.
+# Pitch lanes from the bottom of a staff (lane 0) to its top (lane 7). Fig. 1b.
 PITCHES = ["C4", "D4", "E4", "F4", "G4", "A4", "B4", "C5"]
 PITCH_WORDS = ["low C", "D", "E", "F", "G", "A", "B", "high C"]  # how MIMI says them
 # Brick color per lane (the vision pipeline and the students both use it).
 LANE_COLORS = ["red", "orange", "yellow", "light green", "dark green", "light blue", "dark blue", "black"]
 BEATS_PER_MEASURE = 4
-MEASURES = 4               # tutorial + 3 Echo rounds, kept on the plate for the finale
+STAFFS = 3                 # rows of music stacked on the plate, one per round
+MEASURES_PER_STAFF = 4     # one per seat
+BEATS_PER_STAFF = BEATS_PER_MEASURE * MEASURES_PER_STAFF
+MEASURES = STAFFS * MEASURES_PER_STAFF  # 12, all kept on the plate and played in the finale
+SEATS = 4
 # Bricks are 1 stud wide and 1-4 studs long: brick length in studs = beats.
 DURATION_WORDS = {1: "quarter", 2: "half", 3: "dotted half", 4: "whole"}
-
-# Target melodies. Each note is (lane, start_beat, beats) inside one 4-beat measure, start_beat 0-3.
-# Avoid two neighbouring notes with the same pitch: same-colored bricks side by side look like one
-# long brick to the camera (see README, "Known limitations").
-TUTORIAL_MELODY = [(2, 0, 1), (1, 1, 1), (0, 2, 2)]  # E - D - C(half), proposal 6.1 step 4
-MELODY_BANK = {
-    1: [  # Round 1: quarter notes only, steps
-        [(0, 0, 1), (1, 1, 1), (2, 2, 1), (3, 3, 1)],
-        [(4, 0, 1), (3, 1, 1), (2, 2, 1), (1, 3, 1)],
-        [(2, 0, 1), (3, 1, 1), (4, 2, 1), (2, 3, 1)],
-    ],
-    2: [  # Round 2: quarter + half
-        [(4, 0, 1), (2, 1, 1), (0, 2, 2)],
-        [(0, 0, 2), (2, 2, 1), (4, 3, 1)],
-        [(3, 0, 1), (4, 1, 1), (5, 2, 2)],
-    ],
-    3: [  # Round 3: a whole note, a dotted half, or a leap
-        [(4, 0, 4)],
-        [(2, 0, 3), (4, 3, 1)],
-        [(0, 0, 1), (4, 1, 1), (2, 2, 2)],
-        [(7, 0, 2), (4, 2, 1), (0, 3, 1)],
-    ],
-}
-# Bricks we own too few of: (color, length in studs) -> most the WHOLE game may use (tutorial + 3 rounds;
-# every round's bricks stay on the plate for the finale). The game picks its 3 round melodies together,
-# only from combinations within these limits, and refuses to start if none is left.
-BRICK_LIMITS_PER_GAME = {("light green", 1): 1}  # we have a single light green 1x1
 
 # ---------------------------------------------------------------- plate geometry (studs)
 # The rectified ("top-down") image is in stud units, in the STUDENTS' view of the plate:
@@ -74,10 +49,13 @@ ARUCO_DICT = "DICT_4X4_50"
 MARKER_CENTERS_STUDS = {0: (-3.39, -3.77), 1: (35.37, -3.77), 2: (35.37, 35.66), 3: (-3.39, 35.66)}
 # Warped canvas: the plate plus a margin so the markers and the PLAY slot fit.
 CANVAS_MARGIN_STUDS = 8
-# Note grid: beat 1 of measure 1 starts at GRID_X0, the top of the high-C lane at GRID_Y0.
-# 4 measures x 4 beats = 16 beat columns, 1 stud per beat; 8 lanes x 1 stud = 8 stud rows (bricks are 1 stud wide).
-# The default centers the 16 x 8 grid on the 32 x 32 plate.
-GRID_X0, GRID_Y0 = 8, 12
+# Note grid: three staffs stacked down the plate, staff 1 nearest MIMI. Each staff is 4 measures x 4 beats =
+# 16 beat columns (1 stud per beat) and 8 lanes (1 stud each; bricks are 1 stud wide). Beat 1 of every staff
+# starts at GRID_X0; STAFF_Y0 is the top of each staff's high-C lane. The 3-stud gaps keep a brick's side,
+# which the camera sees smeared over the next ~3-5 studs, from running deep into the staff below.
+# The middle staff sits where the single staff of the earlier game was (GRID_Y0 = 12).
+GRID_X0 = 8
+STAFF_Y0 = [1, 12, 23]
 STUDS_PER_BEAT = 1
 STUDS_PER_LANE = 1
 # PLAY slot where the conductor puts the baton: (x, y, w, h) in studs, may be off the plate.
@@ -141,6 +119,5 @@ FACE_TRACKING_WHILE_SPEAKING = True  # daemon face tracking blended in while add
 FACE_TRACKING_WEIGHT = 0.5
 
 # ---------------------------------------------------------------- speech
-MAX_HINT_WORDS = 15
 TTS_VOICE = "alloy"
 TTS_CACHE_DIR = "tts_cache"

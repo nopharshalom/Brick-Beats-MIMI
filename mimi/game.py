@@ -1,41 +1,27 @@
-"""The game FSM (deliberative layer, proposal 4.1):
+"""The game FSM (deliberative layer, proposal 4.1), free compose for 4 students in about 6 minutes:
 
-    GREET -> TUTORIAL -> [PLAY_TARGET -> LISTEN -> READ_PLATE -> COMPARE -> MATCH / MISMATCH] x3 -> FINALE
+    GREET (note tour) -> [ROUND_INTRO -> COMPOSE -> READ_PLATE -> PLAYBACK -> COMMENT] x3 -> FINALE
     + FAILSAFE (Wizard 'f'), from anywhere; Wizard 'g' resumes at the start of the interrupted stage.
 
-The round clock (60 s) only runs while the students are building: it pauses while MIMI reads, talks
-or plays, so slow reads or model calls never cost the team time.
+Each round has its own staff (row) on the plate; seat i composes measure i of it. The conductor puts the
+baton in the PLAY slot when the row is ready (or the build time runs out), MIMI reads the row, plays it back
+and comments on it. The finale plays all three rows as one song while MIMI dances.
+
+Build time is set by the game clock: each round gets an equal share of the time left before the finale
+(GAME_LENGTH_S), within BUILD_MIN_S..BUILD_MAX_S. The clock only runs down while the students are building:
+it pauses while MIMI talks, so slow reads or speech never cost the team building time.
 """
 
-import itertools
-import random
 import time
-from collections import Counter
 
 from . import config as C
-from .dialogue import TUTORIAL_STEPS, PendingHint, brick_suggestion, color_hint, line, note_tour_line
-from .music import Note, compare, in_measure, melody, parse_wizard_notes, synthesize, to_text
+from .dialogue import PendingComment, line, note_tour_line, seat_comments
+from .display import Display
+from .music import Note, in_measure, in_staff, parse_wizard_notes, seat_measure, staff_first_beat, synthesize, to_text
 from .plate_reader import PlateRead, PlateReader, annotate, vlm_second_opinion
 from .robot import Body, Speaker, connect
 from .session_log import SessionLog
 from .wizard import Wizard
-
-
-def bricks_used(tunes):
-    """(color, length) -> how many such bricks the tunes need, e.g. ("light green", 1) -> 1."""
-    return Counter((C.LANE_COLORS[lane], beats) for tune in tunes for lane, _, beats in tune)
-
-
-def pick_round_melodies(rng):
-    """One melody per round, chosen together so the whole game (tutorial included) stays within
-    BRICK_LIMITS_PER_GAME. Returns {round: melody}."""
-    rounds = sorted(C.MELODY_BANK)
-    combos = [combo for combo in itertools.product(*(C.MELODY_BANK[n] for n in rounds))
-              if all(bricks_used([C.TUTORIAL_MELODY, *combo])[brick] <= most
-                     for brick, most in C.BRICK_LIMITS_PER_GAME.items())]
-    if not combos:
-        raise SystemExit("No set of round melodies fits BRICK_LIMITS_PER_GAME: edit MELODY_BANK in mimi/config.py.")
-    return dict(zip(rounds, rng.choice(combos)))
 
 
 class Failsafe(Exception):
@@ -51,6 +37,9 @@ class Game:
         self.args = args
         self.condition = args.condition
         self.log = SessionLog(args.session, args.condition)
+        self.display = Display(port=getattr(args, "display_port", 8765),
+                               enabled=not getattr(args, "no_display", False),
+                               open_browser=not getattr(args, "no_browser", False))
         self.mini = connect(args.dry_run, args.plate_image, args.sim, args.webcam)
         laptop_media = args.dry_run or args.sim  # frames from --plate-image, sound on the laptop, no mic
         self.body = Body(self.mini, laptop_media)
@@ -58,11 +47,9 @@ class Game:
         # one reader per head pose: the homography is only valid for the pose it was found in
         self.readers = {"read": PlateReader(), "listen": PlateReader()}
         self.wizard = Wizard(self.log)
-        self.rng = random.Random(args.seed)
-        self.round_melodies = pick_round_melodies(self.rng)  # all 3 at once: brick limits are per game
-        self.stars = {}           # round -> 0/1
-        self.plate = {}           # measure -> last accepted notes (finale fallback)
+        self.plate = {}           # staff -> last accepted notes (finale fallback)
         self.last_line = ""
+        self.t0 = time.time()     # game clock, reset when run() starts
 
     # ------------------------------------------------------------ helpers
 
@@ -70,12 +57,18 @@ class Game:
         if remember:
             self.last_line = text
         self.log.event("say", text=text)
+        self.display.say(text)
         # Talking to the group or a seat: follow faces. Looking at the plate (reading, watching for the baton)
         # the head must stay put, and those poses switch tracking off (Body.reading_look / listening_tilt).
         if self.body.anchor.pitch == C.LOOK_GROUP_PITCH:
             self.body.face_tracking(True)
         self.speaker.say(text)
         self.check_wizard()
+
+    def stage(self, state, phase, active=None):
+        """FSM state for the log, and the phase label on the display."""
+        self.log.transition(state)
+        self.display.phase(phase, active)
 
     def note_tour(self):
         """Intro: every row from low C to high C - say the note and its brick color, then play it."""
@@ -104,19 +97,20 @@ class Game:
             return self.check_wizard(*wanted)
         return cmd
 
-    def play(self, notes, measures, label, motion="bob"):
-        """Play notes while moving to them: the conducting "bob", or the finale "dance".
-        `measures`: the measures to play, in order."""
-        first = measures[0] * C.BEATS_PER_MEASURE
-        total = len(measures) * C.BEATS_PER_MEASURE
+    def play(self, notes, staffs, label, motion="bob"):
+        """Play whole staffs (in order) while moving to them: the conducting "bob", or the finale "dance"."""
+        first = staff_first_beat(staffs[0])
+        total = len(staffs) * C.BEATS_PER_STAFF
         audio = synthesize(notes, self.speaker.sample_rate, first_beat=first, total_beats=total)
         self.log.event("playback", what=label, notes=to_text(notes))
         self.body.look_at_group()
         self.body.face_tracking(False)  # the bob / dance owns the head while the music plays
         self.body.set_mode(motion)
+        self.display.play(first, total)
         try:
             self.speaker.play(audio)
         finally:
+            self.display.stop_play()
             self.body.set_mode("idle")
             if motion == "dance":
                 self.body.look_at_group()  # the dance swings the body: face the group again
@@ -130,16 +124,16 @@ class Game:
             time.sleep(0.1)
         return None
 
-    def peek(self, measures):
+    def peek(self, staffs):
         """A quick single-frame look from the listening pose: (PlateRead or None)."""
         frame = self.frame()
         if frame is None:
             return None
-        return self.readers["listen"].read(frame, measures)
+        return self.readers["listen"].read(frame, staffs)
 
-    def read_plate(self, measures, active):
+    def read_plate(self, staffs, active=None):
         """Look down and read until two frames agree with no hand in the way (proposal 4.2).
-        Low confidence -> VLM second opinion for the active measure. Wizard 'c' overrides.
+        Low confidence -> VLM second opinion for the active staff. Wizard 'c' overrides.
         Returns a PlateRead, or None if the plate could not be read (Wizard can then correct)."""
         self.body.reading_look()
         self.say(line("reading"), remember=False)
@@ -147,15 +141,15 @@ class Game:
         reader, warned, result = self.readers["read"], False, None
         for _ in range(8):
             cmd = self.check_wizard("c")
-            if cmd:
+            if cmd and active is not None:
                 return self.wizard_read(cmd[1], active, start)
             f1 = self.frame()
             if f1 is None:
                 break
-            r1 = reader.read(f1, measures)
+            r1 = reader.read(f1, staffs)
             time.sleep(0.3)
             f2 = self.frame()
-            r2 = reader.read(f2, measures, previous_warped=r1.warped) if f2 is not None else r1
+            r2 = reader.read(f2, staffs, previous_warped=r1.warped) if f2 is not None else r1
             if r2.hand_in_way or r1.hand_in_way:
                 if not warned:
                     self.body.goto(pitch=C.LOOK_GROUP_PITCH, duration=0.6)
@@ -173,231 +167,184 @@ class Game:
             self.body.set_mode("idle")
             self.say(line("cannot_read"))
             return None
-        if result.confidence < C.READ_CONFIDENCE_MIN:
+        if active is not None and result.confidence < C.READ_CONFIDENCE_MIN:
             vlm_notes = vlm_second_opinion(result.warped, active)
             if vlm_notes is not None:
-                keep = [n for n in result.notes if not active * C.BEATS_PER_MEASURE <= n.start < (active + 1) * C.BEATS_PER_MEASURE]
+                keep = [n for n in result.notes if n.staff != active]
                 result.notes, result.source = sorted(keep + vlm_notes), "vlm"
+        for s in staffs:
+            self.display.staff(s, in_staff(result.notes, s))
         image = self.log.save_image(annotate(result.warped, result.notes, active), "read")
-        seat_notes = {s: sum(1 for n in in_measure(result.notes, active) if n.start % C.BEATS_PER_MEASURE + 1 == s)
-                      for s in range(1, 5)}
-        self.log.event("read", source=result.source, notes=to_text(in_measure(result.notes, active)),
-                       all_notes=to_text(result.notes), confidence=round(result.confidence, 3),
-                       issues=result.issues, latency_s=round(time.time() - start, 2), image=image,
-                       seat_notes=seat_notes)
-        print(f"  read ({result.source}, conf {result.confidence:.2f}): {to_text(in_measure(result.notes, active))}")
+        shown = in_staff(result.notes, active) if active is not None else result.notes
+        self.log.event("read", source=result.source, notes=to_text(shown), all_notes=to_text(result.notes),
+                       confidence=round(result.confidence, 3), issues=result.issues,
+                       latency_s=round(time.time() - start, 2), image=image,
+                       seat_notes=self.seat_notes(result.notes, active) if active is not None else None)
+        print(f"  read ({result.source}, conf {result.confidence:.2f}): {to_text(shown)}")
         self.body.set_mode("idle")
         return result
 
-    def wizard_read(self, text, active, start):
-        notes = parse_wizard_notes(text, active)
+    @staticmethod
+    def seat_notes(notes, staff):
+        """Notes each seat placed in its measure of this staff (participation, analyze.py)."""
+        return {s: len(in_measure(notes, seat_measure(staff, s))) for s in range(1, C.SEATS + 1)}
+
+    def wizard_read(self, text, staff, start):
+        notes = parse_wizard_notes(text, staff)
         if notes is None:
-            print("[wizard] could not parse that; example: E1 D1 C2")
+            print("[wizard] could not parse that; the whole row in order, e.g. E1 D1 C2 R4 G4 F1 E1 D2 C4")
             return None
-        others = [n for m, ns in self.plate.items() if m != active for n in ns]
+        others = [n for s, ns in self.plate.items() if s != staff for n in ns]
         self.log.event("read", source="wizard", notes=to_text(notes), confidence=1.0,
-                       latency_s=round(time.time() - start, 2))
+                       latency_s=round(time.time() - start, 2), seat_notes=self.seat_notes(notes, staff))
+        self.display.staff(staff, notes)
         self.body.set_mode("idle")
         return PlateRead(notes=sorted(others + notes), confidence=1.0, markers_ok=True, source="wizard")
+
+    def build_seconds(self, n):
+        """Build time for round n: the time left before the finale, shared by the rounds still to play."""
+        rounds_left = C.STAFFS - n + 1
+        left = C.GAME_LENGTH_S - (time.time() - self.t0) - C.FINALE_RESERVE_S - rounds_left * C.ROUND_OVERHEAD_S
+        return max(C.BUILD_MIN_S, min(C.BUILD_MAX_S, left / rounds_left))
 
     # ------------------------------------------------------------ stages
 
     def greet(self):
-        self.log.transition("GREET")
+        self.stage("GREET", "Welcome")
         self.body.look_at_group()
         self.body.happy_wiggle()
         self.say(line("greet"))
         self.body.bow()
         self.say(line("intro_1"))
+        self.display.phase("Meet the notes")
         self.note_tour()
-        for key in ("intro_2", "intro_3"):
+        self.display.phase("Welcome")
+        for key in ("intro_2", "intro_3", "intro_4"):
             self.say(line(key))
 
-    def tutorial(self):
-        self.log.round = 0
-        self.log.transition("TUTORIAL")
-        self.say(line("tutorial_start"))
-        target = melody(C.TUTORIAL_MELODY, measure=0)
-        for i, note in enumerate(target):
-            seat = note.start + 1
-            self.body.look_at_seat(min(seat, 4))
-            self.say(TUTORIAL_STEPS[i].format(color=C.LANE_COLORS[note.lane], pitch=C.PITCH_WORDS[note.lane]))
-            self.body.listening_tilt()
-            deadline = time.time() + 25
-            while time.time() < deadline:
-                if self.check_wizard("n"):  # a 'c' stays queued for the read below
-                    break
-                seen = self.peek([0])
-                if seen and note in seen.notes:
-                    self.log.event("tutorial_step_seen", step=i + 1)
-                    self.body.happy_wiggle()
-                    break
-                time.sleep(1.0)
-        result = self.read_plate([0], active=0)
-        built = in_measure(result.notes, 0) if result else target
-        self.plate[0] = built
-        self.say(line("tutorial_done"))
-        self.play(built, [0], "tutorial build")
-
-    def echo_round(self, n):
+    def compose_round(self, n):
+        """Round n: the team composes row n (staff n-1), one measure per seat."""
         self.log.round = n
-        measure = n  # measure 0 = tutorial, measures 1-3 = rounds 1-3
-        target = melody(self.round_melodies[n], measure)
-        conductor = (n - 1) % 4 + 1
-        self.log.event("round_start", target=to_text(target), conductor_seat=conductor)
+        staff = n - 1
+        conductor = (n - 1) % C.SEATS + 1
+        build_s = self.build_seconds(n)
+        self.log.event("round_start", staff=staff + 1, conductor_seat=conductor, build_s=round(build_s, 1))
 
-        # PLAY_TARGET
-        self.log.transition("PLAY_TARGET")
+        self.stage("ROUND_INTRO", f"Round {n} · get ready", staff)
         self.body.look_at_group()
         self.say(line("round_intro", n=n))
         self.body.look_at_seat(conductor)
-        self.say(line("conductor", seat=conductor))
-        self.play(target, [measure], "target 1")
-        hint = color_hint(target, n)  # fading support: all colors, then the first color, then by ear
-        if hint:
-            self.log.event("color_hint", text=hint, level=C.COLOR_HINTS.get(n, "none"))
-            self.say(hint)
-        self.say(line("round_again"), remember=False)
-        self.play(target, [measure], "target 2")
-        self.say(line("round_build", n=n))
-
-        playbacks, build_time, warned, diff = 0, 0.0, False, None
-        while True:
-            # LISTEN: students build; MIMI waits for the baton (or Wizard 'p'/'c'/'n')
-            self.log.transition("LISTEN")
-            self.body.listening_tilt()
-            baton_was_in = bool((seen := self.peek([measure])) and seen.baton)
-            trigger = None
-            last = time.time()
-            while trigger is None:
-                now = time.time()
-                build_time += now - last
-                last = now
-                if build_time >= C.ROUND_TIMEOUT_S:
-                    trigger = ("timeout", "")
-                    break
-                if not warned and build_time >= C.ROUND_TIMEOUT_S - 20:
-                    warned = True
-                    self.say(line("time_warning"), remember=False)
-                    last = time.time()  # speaking time does not count
-                cmd = self.check_wizard("p", "c", "n")
-                if cmd:
-                    trigger = cmd
-                    break
-                seen = self.peek([measure])
-                baton = bool(seen and seen.baton)
-                if baton and not baton_was_in:
-                    trigger = ("baton", "")
-                baton_was_in = baton
-                time.sleep(0.3)
-            self.log.event("trigger", by=trigger[0], build_time_s=round(build_time, 1))
-            if trigger[0] in ("timeout", "n"):
-                break
-
-            # READ_PLATE
-            self.log.transition("READ_PLATE")
-            result = self.wizard_read(trigger[1], measure, time.time()) if trigger[0] == "c" \
-                else self.read_plate(list(range(C.MEASURES)), active=measure)
-            if result is None:
-                continue  # not counted as a playback; Wizard can correct with 'c'
-            built = in_measure(result.notes, measure)
-            if not built:
-                # new bricks in another section (e.g. built over the tutorial): say where this round goes,
-                # without using up one of the team's playbacks
-                known = {note for m, notes in self.plate.items() if m != measure for note in notes}
-                stray = [note for note in result.notes
-                         if note.start // C.BEATS_PER_MEASURE != measure and note not in known]
-                if stray:
-                    self.log.event("wrong_section", notes=to_text(stray))
-                    self.body.look_at_group()
-                    self.say(line("wrong_section", n=n))
-                    continue
-            self.plate[measure] = built
-
-            # COMPARE (start the LLM hint now so it is ready after the playback)
-            self.log.transition("COMPARE")
-            diff = compare(target, built, measure)
-            pending = PendingHint(diff, self.condition) if diff else None
-            self.log.event("compare", match=diff is None, built=to_text(built), target=to_text(target),
-                           diff=None if diff is None else {"beat": diff.beat, "kind": diff.kind,
-                                                           "direction": diff.direction() or diff.length()})
-            playbacks += 1
-            self.say(line("playing_build"), remember=False)
-            self.play(built, [measure], f"build playback {playbacks}")
-
-            if diff is None:  # MATCH
-                self.log.transition("MATCH")
-                self.body.happy_wiggle()
-                self.say(line("match"))
-                self.stars[n] = 1
-                self.log.event("round_result", won=True, playbacks=playbacks, build_time_s=round(build_time, 1))
-                return
-
-            # MISMATCH
-            self.log.transition("MISMATCH")
-            self.body.curious_tilt()
-            if self.condition == "directed":
-                self.body.look_at_seat(diff.seat)
-                self.say(line("mismatch_directed", seat=diff.seat, beat=diff.beat))
-            else:
-                self.body.look_at_group()
-                self.say(line("mismatch_group"))
-            if playbacks >= C.SUGGEST_BRICK_FROM_TRY:  # still stuck: name the brick that belongs there
-                hint = brick_suggestion(diff, self.condition)
-                self.log.event("hint", text=hint, source="brick_suggestion", try_number=playbacks)
-            else:
-                hint, source, raw, latency = pending.result()
-                self.log.event("hint", text=hint, source=source, raw=raw, llm_latency_s=latency,
-                               try_number=playbacks)
-            self.say(hint)
-            self.body.look_at_group()
-            if playbacks >= C.MAX_PLAYBACKS:
-                break
-            if C.REPLAY_TARGET_AFTER_MISMATCH:
-                self.say(line("replay_target"), remember=False)
-                self.play(target, [measure], "target replay")
-            left = C.MAX_PLAYBACKS - playbacks
-            self.say(line("playbacks_left", left=left, s="" if left == 1 else "s"))
-
-        # LOST: MIMI demonstrates the answer
-        self.log.transition("LOST")
-        self.stars[n] = 0
-        self.log.event("round_result", won=False, playbacks=playbacks, build_time_s=round(build_time, 1))
-        self.body.droop()
+        self.say(line("conductor", seat=conductor, n=n))
         self.body.look_at_group()
-        self.say(line("lost"))
-        self.play(target, [measure], "answer demo")
-        if diff is not None:
-            if diff.target is not None:
-                self.say(line("lost_answer", beat=diff.beat, color=C.LANE_COLORS[diff.target.lane],
-                              duration=C.DURATION_WORDS.get(diff.target.beats, "long")))
-            else:
-                self.say(line("lost_rest", beat=diff.beat))
+        self.say(line("round_go"))
+
+        # COMPOSE: students build; MIMI watches the row fill in and waits for the baton (or Wizard keys)
+        self.stage("COMPOSE", f"Round {n} · compose", staff)
+        self.body.listening_tilt()
+        seen = self.peek([staff])
+        baton_was_in = bool(seen and seen.baton)
+        built_so_far = []
+        trigger, build_time, warned = None, 0.0, build_s <= 2 * C.TIME_WARNING_S
+        self.display.timer(build_s)
+        last = time.time()
+        while trigger is None:
+            now = time.time()
+            build_time += now - last
+            last = now
+            if build_time >= build_s:
+                trigger = ("timeout", "")
+                break
+            if not warned and build_time >= build_s - C.TIME_WARNING_S:
+                warned = True
+                self.say(line("time_warning"), remember=False)
+                last = time.time()  # speaking time does not count
+                self.display.timer(build_s - build_time)
+            cmd = self.check_wizard("p", "c", "n")
+            if cmd:
+                trigger = cmd
+                break
+            seen = self.peek([staff])
+            if seen and seen.markers_ok:
+                built_so_far = in_staff(seen.notes, staff)
+                self.display.staff(staff, built_so_far)  # the row fills in on the display as they build
+            baton = bool(seen and seen.baton)
+            if baton and not baton_was_in:
+                trigger = ("baton", "")
+            baton_was_in = baton
+            time.sleep(0.3)
+        self.display.timer(None)
+        self.log.event("trigger", by=trigger[0], build_time_s=round(build_time, 1))
+        if trigger[0] == "timeout":
+            self.body.look_at_group()
+            self.say(line("times_up"))
+
+        # READ_PLATE
+        self.stage("READ_PLATE", f"Round {n} · reading", staff)
+        if trigger[0] == "c":
+            result = self.wizard_read(trigger[1], staff, time.time())
+        else:
+            result = self.read_plate([staff], active=staff) or self.read_plate([staff], active=staff)
+        if result is None:  # two failed reads: go on with what MIMI saw while they built
+            self.log.event("read_fallback", notes=to_text(built_so_far))
+            built = built_so_far
+        else:
+            built = in_staff(result.notes, staff)
+        self.plate[staff] = built
+        self.display.staff(staff, built)
+        self.log.event("composition", staff=staff + 1, notes=to_text(built), n_notes=len(built),
+                       seat_notes=self.seat_notes(built, staff), build_time_s=round(build_time, 1))
+
+        if not built:
+            self.body.look_at_group()
+            self.say(line("quiet_row", n=n))
+            return
+
+        # PLAYBACK (start the LLM comment now so it is ready when the music ends)
+        pending = PendingComment(built) if self.condition == "group" else None
+        self.stage("PLAYBACK", f"Round {n} · listen", staff)
+        self.body.look_at_group()
+        self.say(line("playing_row", n=n), remember=False)
+        self.play(built, [staff], f"row {n} playback")
+
+        # COMMENT
+        self.stage("COMMENT", f"Round {n} · listen", staff)
+        if pending is not None:
+            text, source, raw, latency = pending.result()
+            self.log.event("comment", text=text, source=source, raw=raw, llm_latency_s=latency)
+            self.body.look_at_group()
+            self.say(text)
+        else:
+            for seat, text in seat_comments(built, staff):
+                self.log.event("comment", text=text, source="template:seat", seat=seat)
+                self.body.look_at_seat(seat)
+                self.say(text)
+            self.body.look_at_group()
+        self.body.happy_wiggle()
 
     def finale(self):
-        self.log.round = 4
-        self.log.transition("FINALE")
+        self.log.round = C.STAFFS + 1
+        self.stage("FINALE", "Finale")
         self.body.look_at_group()
         self.say(line("finale_intro"))
-        measures = list(range(C.MEASURES))
-        result = self.read_plate(measures, active=C.MEASURES - 1)
-        notes = result.notes if result else [n for m in measures for n in self.plate.get(m, [])]
-        self.play(notes, measures, "finale symphony", motion="dance")
-        stars = sum(self.stars.values())
-        won = stars >= C.STARS_TO_WIN
-        self.log.event("game_result", stars=stars, won=won, per_round=self.stars)
-        if won:
-            self.body.happy_wiggle()
-            self.say(line("win", stars=stars))
-        else:
-            self.say(line("lose", stars=stars, s="" if stars == 1 else "s"))
+        staffs = list(range(C.STAFFS))
+        result = self.read_plate(staffs)
+        notes = result.notes if result else [n for s in staffs for n in self.plate.get(s, [])]
+        self.display.phase("Finale · your song")
+        self.play(notes, staffs, "finale song", motion="dance")
+        self.log.event("game_result", notes=len(notes), per_staff={s + 1: len(in_staff(notes, s)) for s in staffs},
+                       game_s=round(time.time() - self.t0, 1))
+        self.body.happy_wiggle()
+        self.say(line("finale_done"))
         self.body.bow()
         self.say(line("goodbye"))
+        self.display.phase("Thank you!")
 
     def failsafe(self):
-        self.log.transition("FAILSAFE")
+        self.stage("FAILSAFE", "Short break")
         self.body.face_tracking(False)
+        self.display.timer(None)
         try:
+            self.display.say(line("failsafe"))
             self.speaker.say(line("failsafe"))
         except Exception as error:
             print(f"  (could not speak: {error})")
@@ -408,6 +355,7 @@ class Game:
             if cmd and cmd[0] == "q":
                 raise Quit()
             if cmd and cmd[0] == "g":
+                self.display.say(line("resume"))
                 self.speaker.say(line("resume"))
                 return
             time.sleep(0.2)
@@ -416,11 +364,11 @@ class Game:
 
     def run(self):
         self.wizard.start()
-        stages = [("greet", self.greet), ("tutorial", self.tutorial)]
-        stages += [(f"round{n}", lambda n=n: self.echo_round(n)) for n in (1, 2, 3)]
+        self.t0 = time.time()
+        stages = [("greet", self.greet)]
+        stages += [(f"round{n}", lambda n=n: self.compose_round(n)) for n in range(1, C.STAFFS + 1)]
         stages += [("finale", self.finale)]
-        start = {"greet": 0, "tutorial": 1, "round1": 2, "round2": 3, "round3": 4, "finale": 5}[self.args.start]
-        i = start
+        i = [name for name, _ in stages].index(self.args.start)
         try:
             while i < len(stages):
                 try:
@@ -436,4 +384,4 @@ class Game:
                 self.body.neutral()
             finally:
                 self.body.stop()
-            print(f"Log saved to {self.log.path}")
+            print(f"Game took {time.time() - self.t0:.0f} s. Log saved to {self.log.path}")
