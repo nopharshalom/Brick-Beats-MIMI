@@ -1,4 +1,4 @@
-"""Brick Beats with Maestro MIMI: run one 6-minute free-compose session for 4 students.
+"""Brick Beats with Maestro MIMI: run one ~8-minute free-compose session for 4 students.
 A live page with MIMI's captions and the three rows opens in the browser (http://localhost:8765).
 
     python run_mimi.py --session S01 --condition directed          # free Ollama models (Lab 3 setup)

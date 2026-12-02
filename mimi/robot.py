@@ -247,6 +247,12 @@ class Body:
 # ---------------------------------------------------------------- speaker: notes and speech
 
 class Speaker:
+    """Notes are streamed to the robot (push_audio_sample). Speech clips are uploaded to the robot ONCE and then
+    played from its own copy: streaming speech over busy Wi-Fi cut in and out, and the SDK's play_sound with a
+    local path uploads (and checks) the whole file again before every line, which took seconds per line.
+    Uploaded clips stay in the robot's /tmp/reachy_mini_sounds until it reboots; cache file names are a hash of
+    the text, so a name already on the robot is always the same clip."""
+
     def __init__(self, mini, dry_run=False):
         self.mini = mini
         self.dry_run = dry_run
@@ -255,7 +261,43 @@ class Speaker:
         if not dry_run:
             mini.media.start_playing()
         self._laptop_voice = None
+        self._client = None if dry_run else getattr(mini.media, "audio", None)  # the SDK's WebRTC client
+        self._on_robot = {}  # cache file name -> path of the uploaded copy on the robot
+        self._upload_lock = threading.Lock()
         os.makedirs(C.TTS_CACHE_DIR, exist_ok=True)
+
+    def preload(self, lines):
+        """Upload the cached clips of these lines (in this order) in the background, skipping clips the robot
+        already has. Call at the start of the game with every scripted line, the first ones said first."""
+        if self._client is None or not hasattr(self._client, "upload_sound"):
+            return
+
+        def work():
+            try:
+                for name in self._client.list_sounds():
+                    self._on_robot.setdefault(name, f"{ROBOT_SOUNDS_DIR}/{name}")
+            except Exception as error:
+                print(f"  (could not list the robot's sounds: {error})")
+            todo = [p for p in (cache_path(t) for t in lines) if os.path.exists(p)]
+            todo = [p for p in dict.fromkeys(todo) if os.path.basename(p) not in self._on_robot]
+            if todo:
+                print(f"  (uploading {len(todo)} voice clips to the robot in the background)")
+            for path in todo:
+                self._upload(path)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _upload(self, path):
+        """Path of this clip on the robot, uploading it first if needed (None if the upload failed)."""
+        name = os.path.basename(path)
+        with self._upload_lock:
+            if name not in self._on_robot:
+                try:
+                    self._on_robot[name] = self._client.upload_sound(path)
+                except Exception as error:
+                    print(f"  (voice upload failed for {name}: {error})")
+                    return None
+        return self._on_robot[name]
 
     def play(self, audio):
         """Play float32 mono audio on the robot speaker and wait until it has finished."""
@@ -276,14 +318,10 @@ class Speaker:
                 _laptop_play_file(path)
                 time.sleep(wav_seconds(path) + 0.2)
             else:
-                # Stream the clip over the robot's open audio connection, like the notes. The SDK's play_sound
-                # uploads the whole file over HTTP before every line, which took seconds per line on busy Wi-Fi.
-                try:
-                    self.play(read_wav(path, self.sample_rate))
-                except Exception as error:
-                    print(f"  (streaming the voice failed, uploading instead: {error})")
-                    self.mini.media.play_sound(path)
-                    time.sleep(wav_seconds(path) + 0.2)  # play_sound returns when playback STARTS (Lab 3)
+                remote = self._upload(path) if self._client is not None and hasattr(self._client, "upload_sound") else None
+                # a path that is not a file on this laptop makes play_sound play the robot's copy, without uploading
+                self.mini.media.play_sound(remote or path)
+                time.sleep(wav_seconds(path) + 0.2)  # play_sound returns when playback STARTS (Lab 3)
         else:
             voice = self.laptop_voice()
             if voice:
@@ -310,6 +348,9 @@ class Speaker:
         return self._laptop_voice
 
 
+ROBOT_SOUNDS_DIR = "/tmp/reachy_mini_sounds"  # where the robot's daemon keeps uploaded sounds
+
+
 def cache_path(text):
     key = hashlib.sha1(f"{C.TTS_VOICE}|{text}".encode()).hexdigest()[:16]
     return os.path.join(C.TTS_CACHE_DIR, f"{key}.wav")
@@ -334,24 +375,6 @@ def wav_seconds(path):
     with wave.open(path) as w:
         bytes_per_second = w.getframerate() * w.getnchannels() * w.getsampwidth()
     return max(0.0, (os.path.getsize(path) - 44) / bytes_per_second)
-
-
-def read_wav(path, sample_rate):
-    """A 16-bit PCM WAV as float32 mono at `sample_rate` (linear resampling), ready for push_audio_sample.
-    The frame count comes from the file size: streamed TTS WAVs often have a placeholder length (Lab 3)."""
-    with wave.open(path) as w:
-        channels, width, rate = w.getnchannels(), w.getsampwidth(), w.getframerate()
-    if width != 2:
-        raise ValueError(f"{width * 8}-bit WAV, expected 16-bit")
-    with open(path, "rb") as f:
-        raw = f.read()
-    start = raw.find(b"data") + 8  # PCM starts after the 'data' chunk header
-    pcm = np.frombuffer(raw[start:start + (len(raw) - start) // (2 * channels) * 2 * channels], dtype="<i2")
-    audio = pcm.reshape(-1, channels).mean(axis=1).astype(np.float32) / 32768.0
-    if rate != sample_rate and len(audio):
-        n = int(round(len(audio) * sample_rate / rate))
-        audio = np.interp(np.linspace(0, len(audio) - 1, n), np.arange(len(audio)), audio).astype(np.float32)
-    return audio
 
 
 def write_wav(path, audio, sample_rate):
