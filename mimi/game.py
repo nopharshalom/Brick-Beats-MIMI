@@ -1,4 +1,4 @@
-"""The game FSM (deliberative layer, proposal 4.1), free compose for 4 students in about 6 minutes:
+"""The game FSM (deliberative layer, proposal 4.1), free compose for 4 students in about 8 minutes:
 
     GREET (note tour) -> [ROUND_INTRO -> COMPOSE -> READ_PLATE -> PLAYBACK -> COMMENT] x3 -> FINALE
     + FAILSAFE (Wizard 'f'), from anywhere; Wizard 'g' resumes at the start of the interrupted stage.
@@ -7,8 +7,7 @@ Each round has its own staff (row) on the plate; seat i composes measure i of it
 baton in the PLAY slot when the row is ready (or the build time runs out), MIMI reads the row, plays it back
 and comments on it. The finale plays all three rows as one song while MIMI dances.
 
-Build time is set by the game clock: each round gets an equal share of the time left before the finale
-(GAME_LENGTH_S), within BUILD_MIN_S..BUILD_MAX_S. The clock only runs down while the students are building:
+Every round gets ROUND_BUILD_S (90 s) to compose. The clock only runs down while the students are building:
 it pauses while MIMI talks, so slow reads or speech never cost the team building time.
 """
 
@@ -202,10 +201,8 @@ class Game:
         return PlateRead(notes=sorted(others + notes), confidence=1.0, markers_ok=True, source="wizard")
 
     def build_seconds(self, n):
-        """Build time for round n: the time left before the finale, shared by the rounds still to play."""
-        rounds_left = C.STAFFS - n + 1
-        left = C.GAME_LENGTH_S - (time.time() - self.t0) - C.FINALE_RESERVE_S - rounds_left * C.ROUND_OVERHEAD_S
-        return max(C.BUILD_MIN_S, min(C.BUILD_MAX_S, left / rounds_left))
+        """Build time for round n: every row gets the same ROUND_BUILD_S."""
+        return C.ROUND_BUILD_S
 
     # ------------------------------------------------------------ stages
 
@@ -219,7 +216,7 @@ class Game:
         self.display.phase("Meet the notes")
         self.note_tour()
         self.display.phase("Welcome")
-        for key in ("intro_2", "intro_3", "intro_4"):
+        for key in ("intro_2", "intro_3", "intro_4", "intro_bricks", "intro_baton", "intro_baton_off"):
             self.say(line(key))
 
     def compose_round(self, n):
@@ -243,6 +240,9 @@ class Game:
         self.body.listening_tilt()
         seen = self.peek([staff])
         baton_was_in = bool(seen and seen.baton)
+        if baton_was_in:  # left in from last round: it only counts once it is taken out and put back
+            self.log.event("baton_left_in")
+            self.say(line("baton_out"), remember=False)
         built_so_far = []
         trigger, build_time, warned = None, 0.0, build_s <= 2 * C.TIME_WARNING_S
         self.display.timer(build_s)

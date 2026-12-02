@@ -29,6 +29,11 @@ SCRIPT = {
     "intro_2": "A longer brick is a longer note. Short brick, one beat. Long brick, four beats.",
     "intro_3": "Today you write the music! We will fill three rows, one row each round.",
     "intro_4": "In each row, every seat owns one measure. Seat one has the first measure, and so on.",
+    "intro_bricks": "Take bricks from the box in front of you. Put each color in its own row, like the labels show.",
+    "intro_baton": "Each round has a conductor. When your row is ready, the conductor puts the baton in the "
+                   "baton spot on the right side of the board.",
+    "intro_baton_off": "Then take the baton off again before the next round begins.",
+    "baton_out": "Conductor, please take the baton out of the baton spot.",
     "round_intro": "Round {n}! Compose your music in row {n}.",
     "conductor": "Seat {seat}, you are the conductor. Put the baton in when row {n} is ready.",
     "round_go": "Ready, set, compose!",
