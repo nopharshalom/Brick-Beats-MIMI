@@ -109,6 +109,18 @@
   .legend-item .chip { width: 1.4rem; height: 1.4rem; border-radius: 5px; }
   .legend-item span.sub { color: var(--muted); font-weight: 500; }
 
+  /* music notes drifting in the background, behind everything, never in the way */
+  body { position: relative; }
+  body > *:not(.notes-bg) { position: relative; z-index: 1; }
+  .notes-bg { position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; }
+  .notes-bg svg { position: absolute; opacity: .16; animation: drift linear infinite; }
+  @keyframes drift {
+    0%   { transform: translateY(0) rotate(var(--tilt)); }
+    50%  { transform: translateY(-38px) rotate(calc(var(--tilt) * -1)); }
+    100% { transform: translateY(0) rotate(var(--tilt)); }
+  }
+  @media (prefers-reduced-motion: reduce) { .notes-bg svg { animation: none; } }
+
   @media (max-width: 760px) {
     body { padding: 1rem; }
     :root { --label-w: 3.2rem; }
@@ -119,6 +131,17 @@
 </style>
 </head>
 <body>
+  <div class="notes-bg" id="notes-bg" aria-hidden="true">
+    <svg width="0" height="0" style="position:absolute">
+      <defs>
+        <!-- 40 x 60 note shapes, drawn in currentColor -->
+        <symbol id="n-quarter" viewBox="0 0 40 60"><ellipse cx="15" cy="48" rx="11" ry="8" transform="rotate(-20 15 48)"/><rect x="24" y="6" width="3.5" height="42" rx="1.5"/></symbol>
+        <symbol id="n-eighth" viewBox="0 0 40 60"><ellipse cx="13" cy="48" rx="11" ry="8" transform="rotate(-20 13 48)"/><rect x="22" y="6" width="3.5" height="42" rx="1.5"/><path d="M25.5 6c2 9 12 11 11 23-2-7-6-9-11-10z"/></symbol>
+        <symbol id="n-beamed" viewBox="0 0 40 60"><ellipse cx="9" cy="50" rx="8" ry="6" transform="rotate(-20 9 50)"/><ellipse cx="31" cy="44" rx="8" ry="6" transform="rotate(-20 31 44)"/><rect x="15" y="12" width="3" height="38" rx="1.2"/><rect x="37" y="6" width="3" height="38" rx="1.2"/><path d="M15 12 40 6v7L15 19z"/></symbol>
+        <symbol id="n-half" viewBox="0 0 40 60"><path fill-rule="evenodd" d="M4 50c0-7 9-11 16-9s8 9 1 13-17 3-17-4zm4 0c1 3 7 3 11 0s4-7 0-8-12 4-11 8z"/><rect x="24" y="6" width="3.5" height="42" rx="1.5"/></symbol>
+      </defs>
+    </svg>
+  </div>
   <header>
     <div class="brand">Brick Beats <span>with Maestro MIMI</span></div>
     <div class="phase" id="phase">Welcome</div>
@@ -269,6 +292,37 @@
     }
     requestAnimationFrame(tick);
   }
+
+  // the background notes: a fixed, even scatter (same layout every load), tinted in the brick colors
+  function scatterNotes() {
+    const layer = $("notes-bg");
+    const shapes = ["n-quarter", "n-eighth", "n-beamed", "n-half"];
+    const tints = ["#C91A09", "#FE8A18", "#E0B526", "#8FB015", "#237841", "#36AEBF", "#0055BF", "#1B2A34"];
+    let seed = 7;
+    const rand = () => ((seed = (seed * 9301 + 49297) % 233280) / 233280);
+    const cols = 6, rows = 4;
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const size = 34 + rand() * 30;
+        const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        svg.setAttribute("viewBox", "0 0 40 60");
+        svg.setAttribute("width", size);
+        svg.setAttribute("height", size * 1.5);
+        svg.style.left = `${(c + .15 + rand() * .7) * 100 / cols}%`;
+        svg.style.top = `${(r + .1 + rand() * .7) * 100 / rows}%`;
+        svg.style.color = tints[(r * cols + c) % tints.length];
+        svg.style.setProperty("--tilt", `${-18 + rand() * 36}deg`);
+        svg.style.animationDuration = `${9 + rand() * 9}s`;
+        svg.style.animationDelay = `${-rand() * 12}s`;
+        svg.style.fill = "currentColor";
+        const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+        use.setAttribute("href", "#" + shapes[Math.floor(rand() * shapes.length)]);
+        svg.appendChild(use);
+        layer.appendChild(svg);
+      }
+    }
+  }
+  scatterNotes();
 
   function connect() {
     const events = new EventSource("/events");

@@ -274,9 +274,16 @@ class Speaker:
         if os.path.exists(path):
             if self.dry_run:
                 _laptop_play_file(path)
+                time.sleep(wav_seconds(path) + 0.2)
             else:
-                self.mini.media.play_sound(path)
-            time.sleep(wav_seconds(path) + 0.2)  # play_sound returns when playback STARTS (Lab 3)
+                # Stream the clip over the robot's open audio connection, like the notes. The SDK's play_sound
+                # uploads the whole file over HTTP before every line, which took seconds per line on busy Wi-Fi.
+                try:
+                    self.play(read_wav(path, self.sample_rate))
+                except Exception as error:
+                    print(f"  (streaming the voice failed, uploading instead: {error})")
+                    self.mini.media.play_sound(path)
+                    time.sleep(wav_seconds(path) + 0.2)  # play_sound returns when playback STARTS (Lab 3)
         else:
             voice = self.laptop_voice()
             if voice:
@@ -327,6 +334,24 @@ def wav_seconds(path):
     with wave.open(path) as w:
         bytes_per_second = w.getframerate() * w.getnchannels() * w.getsampwidth()
     return max(0.0, (os.path.getsize(path) - 44) / bytes_per_second)
+
+
+def read_wav(path, sample_rate):
+    """A 16-bit PCM WAV as float32 mono at `sample_rate` (linear resampling), ready for push_audio_sample.
+    The frame count comes from the file size: streamed TTS WAVs often have a placeholder length (Lab 3)."""
+    with wave.open(path) as w:
+        channels, width, rate = w.getnchannels(), w.getsampwidth(), w.getframerate()
+    if width != 2:
+        raise ValueError(f"{width * 8}-bit WAV, expected 16-bit")
+    with open(path, "rb") as f:
+        raw = f.read()
+    start = raw.find(b"data") + 8  # PCM starts after the 'data' chunk header
+    pcm = np.frombuffer(raw[start:start + (len(raw) - start) // (2 * channels) * 2 * channels], dtype="<i2")
+    audio = pcm.reshape(-1, channels).mean(axis=1).astype(np.float32) / 32768.0
+    if rate != sample_rate and len(audio):
+        n = int(round(len(audio) * sample_rate / rate))
+        audio = np.interp(np.linspace(0, len(audio) - 1, n), np.arange(len(audio)), audio).astype(np.float32)
+    return audio
 
 
 def write_wav(path, audio, sample_rate):
