@@ -7,11 +7,13 @@ live in calibration.json, written by calibrate.py.
 # ---------------------------------------------------------------- robot connection
 ROBOT_IP = "192.168.8.187"  # same robot as Lab 3; change if it moved
 
-# ---------------------------------------------------------------- game (free compose, 4 students, ~8 minutes)
+# ---------------------------------------------------------------- game (free compose, 4 students, 6 minutes)
 # Three rounds, one staff each. Seat i composes measure i of that round's staff; MIMI reads the staff,
 # plays it back and comments on it. The finale plays all three staffs (12 measures) with the dance.
-# About 1 min greeting + 3 x (90 s building + ~30 s reading, playback, comment) + ~45 s finale = ~8 min.
-ROUND_BUILD_S = 90         # time each round's row gets for composing (the clock pauses while MIMI talks)
+GAME_LENGTH_S = 360        # target length of the whole game, greeting to goodbye
+FINALE_RESERVE_S = 50      # kept free at the end for the finale (reading + 32 s of music + goodbye)
+ROUND_OVERHEAD_S = 30      # per round, outside building: intro, reading, 11 s playback, comment
+BUILD_MIN_S, BUILD_MAX_S = 35, 75  # each round's build time is the time left, shared, kept in this range
 TIME_WARNING_S = 15        # "15 seconds left!" (only when the round's build time is longer than twice this)
 TEMPO_BPM = 90
 READ_CONFIDENCE_MIN = 0.80  # below this, the plate read goes to the VLM for a second opinion

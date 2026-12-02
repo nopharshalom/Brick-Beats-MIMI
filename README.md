@@ -5,7 +5,7 @@ holds three music staffs stacked on top of each other: in each staff a row is a 
 beat, and brick length is the note's duration. Four students **compose their own music**, one staff per
 round, each seat writing one measure of it. When the row is ready, the round's conductor puts the baton
 brick in the PLAY slot; MIMI reads the row with its camera, plays it back and comments on it. The finale
-plays all three rows (12 measures) as one song while MIMI dances. A whole game takes about 8 minutes.
+plays all three rows (12 measures) as one song while MIMI dances. A whole game takes about 6 minutes.
 
 A **live display** opens in the laptop's browser (http://localhost:8765): MIMI's captions, the three rows
 filling in with brick colors as the students build, the build timer, a playhead while MIMI plays, and the
@@ -23,16 +23,16 @@ black. The baton is **any brick** placed in the PLAY slot. A to-scale build shee
 three staffs, PLAY slot) is in [docs/plate_layout.png](docs/plate_layout.png). Both figures are drawn from
 `mimi/config.py` by `python tools/make_figures.py`, which also saves PDFs for Overleaf.
 
-### A game (≈ 8 minutes, 4 students)
+### A game (≈ 6 minutes, 4 students)
 
 | Part | What happens | Time |
 |---|---|---|
 | Greeting | MIMI introduces the score, then plays every note: "Low C is red." … "High C is black." | ~1 min |
-| Rounds 1–3 | MIMI names the row and the conductor; the team composes (seat *i* builds measure *i*); baton → MIMI reads, plays the row back and comments | 90 s building + ~30 s each |
+| Rounds 1–3 | MIMI names the row and the conductor; the team composes (seat *i* builds measure *i*); baton → MIMI reads, plays the row back and comments | ~1:25 each |
 | Finale | MIMI reads all three rows and plays the whole song while dancing | ~45 s |
 
-Every round gets `ROUND_BUILD_S` = 90 s to compose (in `mimi/config.py`). The team can finish early by
-putting the baton in; the clock pauses while MIMI talks.
+Build time per round comes from the game clock (`GAME_LENGTH_S` = 360 s): the time left before the finale,
+shared by the rounds still to play, kept between `BUILD_MIN_S` and `BUILD_MAX_S`.
 
 ## How the code matches the proposal (Section 4, Fig. 2)
 
