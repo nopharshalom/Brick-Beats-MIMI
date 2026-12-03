@@ -94,7 +94,7 @@ def panel_setting(ax):
     box(ax, 76, 48, 21, 8, "Live display\n(captions + rows)", size=7.5)
     box(ax, 76, 9, 21, 8, "Wizard laptop\n(Nophar)", size=7.5)
     box(ax, 79, 24, 15, 5, "speaker", size=7.5)
-    box(ax, 76, 36, 21, 8, "Host/surveys\n(Wiam)", size=7.5)
+    box(ax, 76, 36, 21, 8, "Host + surveys\n(Nophar)", size=7.5)
 
 
 def draw_staffs(ax, gx, gy0, label_size, lane_text):
