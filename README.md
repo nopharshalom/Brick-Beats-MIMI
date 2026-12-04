@@ -13,6 +13,47 @@ study and its results, is in
 [docs/Brick_Beats_with_Maestro_MIMI_Final_Report.pdf](docs/Brick_Beats_with_Maestro_MIMI_Final_Report.pdf),
 and a demo video is [here](https://drive.google.com/file/d/179C2PBoMXjTB5VzoqB42cMlZo70x1dfW/view?usp=sharing).
 
+## Photos and videos
+
+<p align="center">
+  <img src="docs/photos/MIMIEmbodiment.png" width="48%" alt="Maestro MIMI, a Reachy Mini dressed as a conductor">
+  <img src="docs/photos/LiveDisplayMIMI.png" width="48%" alt="Students playing Brick Beats with MIMI and the live display at the event">
+</p>
+
+MIMI in costume (left) and students playing at the K-12 event with the live display behind MIMI (right).
+
+<p align="center">
+  <img src="docs/photos/MIMIBirdsEye.jpg" width="48%" alt="Bird's-eye view of a student building on the score board">
+  <a href="https://drive.google.com/file/d/1Z7fXykEjs3xKDe0ZlSCf4OeK6_GDnhrb/view"><img src="https://drive.google.com/thumbnail?id=1Z7fXykEjs3xKDe0ZlSCf4OeK6_GDnhrb&sz=w1000" width="48%" alt="MIMI at the head of the score board with the live display behind it"></a>
+</p>
+
+A student composing on the score board (left), and MIMI at the head of the board with the live display
+showing a directed comment, "Seat 3, your measure goes up!" (right).
+
+<p align="center">
+  <img src="docs/photos/BlockSetupSketch.jpg" width="32%" alt="Game ideation sketch">
+  <img src="docs/photos/MIMIEmbodimentSketch.jpg" width="32%" alt="Sketch of MIMI's conductor embodiment options">
+  <img src="docs/photos/MIMIParts.jpg" width="32%" alt="Laser-cut plywood glasses, bow tie, name tag and baton">
+</p>
+
+From ideation to fabrication: the first game sketch, the conductor embodiment sketch and the laser-cut
+plywood parts (glasses, bow tie, name tag and baton).
+
+<p align="center">
+  <img src="docs/photos/MIMIWebApp.jpg" width="70%" alt="The live display with MIMI's caption and the three rows">
+</p>
+
+The live display: MIMI's caption, the three rows in brick colors as MIMI reads them, the build timer and a
+playhead during playback.
+
+Videos from the event (click to play on Google Drive):
+
+| Round 1 | Final round | Finale dance |
+|---|---|---|
+| [![Round 1](https://drive.google.com/thumbnail?id=179C2PBoMXjTB5VzoqB42cMlZo70x1dfW&sz=w400)](https://drive.google.com/file/d/179C2PBoMXjTB5VzoqB42cMlZo70x1dfW/view) | [![Final round](https://drive.google.com/thumbnail?id=103piNdOuTiW8gyIwHMAgVNF9CtTt1aBx&sz=w400)](https://drive.google.com/file/d/103piNdOuTiW8gyIwHMAgVNF9CtTt1aBx/view) | [![Finale dance](https://drive.google.com/thumbnail?id=1PuHcJ1Sxpq5zlSNhccTezWsx7h9jiSQD&sz=w400)](https://drive.google.com/file/d/1PuHcJ1Sxpq5zlSNhccTezWsx7h9jiSQD/view) |
+
+All photos and videos are also in the [project's Drive folder](https://drive.google.com/drive/folders/1-anvwq-gzG71jcOh_svmh9Nqvv7pU_Hx).
+
 A **live display** opens in the laptop's browser (http://localhost:8765): MIMI's captions, the three rows
 filling in with brick colors as the students build, the build timer, a playhead while MIMI plays, and the
 note-color legend. Put it full-screen on the laptop or a projector next to the robot.
