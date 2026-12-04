@@ -152,6 +152,18 @@ The simulated robot moves in the MuJoCo window. The sim scene has no plate, so t
 from `--plate-image`, sound plays on the laptop, and turning toward voices is off. The simulator log may
 say "Backend is not ready after 2 seconds" while the window opens; it still works.
 
+## Study data and fabrication files
+
+- `data/survey_results.csv`: the post-game survey from the K-12 event (5 students, anonymous ids S1 to S5,
+  playing in groups of three). It has the 18 RoSAS items rated 1 (not at all) to 7 (very much so) and two
+  learning outcome questions rated 1 (strongly disagree) to 5 (strongly agree): "After playing Brick Beats, I can
+  recognize the sound of music notes" and "...I can make a melody from music notes".
+- `fabrication/ReachyNameTag.ai`: the laser-cut file (Adobe Illustrator) for MIMI's plywood name tag. MIMI's
+  glasses, bow tie and baton are also laser-cut plywood, the conducting hands are 3D printed in PLA and the
+  tuxedo lapels are cardboard paper.
+
+Session logs and plate images (`logs/`, `captures/`) stay off GitHub to protect participants.
+
 ## Design choices we made while coding (check these against the proposal)
 
 - **Free compose, no right or wrong.** MIMI never judges a row: it plays it back and notices something
