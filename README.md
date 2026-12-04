@@ -7,6 +7,8 @@ round, each seat writing one measure of it. When the row is ready, the round's c
 brick in the PLAY slot; MIMI reads the row with its camera, plays it back and comments on it. The finale
 plays all three rows (12 measures) as one song while MIMI dances. A whole game takes about 8 minutes.
 
+The final report is in [docs/Brick_Beats_with_Maestro_MIMI_Final_Report.pdf](docs/Brick_Beats_with_Maestro_MIMI_Final_Report.pdf).
+
 A **live display** opens in the laptop's browser (http://localhost:8765): MIMI's captions, the three rows
 filling in with brick colors as the students build, the build timer, a playhead while MIMI plays, and the
 note-color legend. Put it full-screen on the laptop or a projector next to the robot.
