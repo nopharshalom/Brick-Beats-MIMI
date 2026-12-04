@@ -1,13 +1,17 @@
 # Brick Beats with Maestro MIMI
 
-Controller code for the Reachy Mini conductor game in our INFO 5356 proposal. A white Lego baseplate
-holds three music staffs stacked on top of each other: in each staff a row is a pitch, a column is a
-beat, and brick length is the note's duration. Four students **compose their own music**, one staff per
-round, each seat writing one measure of it. When the row is ready, the round's conductor puts the baton
-brick in the PLAY slot; MIMI reads the row with its camera, plays it back and comments on it. The finale
-plays all three rows (12 measures) as one song while MIMI dances. A whole game takes about 8 minutes.
+Code for Brick Beats with Maestro MIMI, an individual project by Nophar Shalom for INFO 5356 (Introduction
+to Human-Robot Interaction, Cornell Tech). A white Lego baseplate holds three music staffs stacked on top
+of each other: in each staff a row is a pitch, a column is a beat, and brick length is the note's duration.
+Students **compose their own music**, one staff per round, each seat writing one measure of it. When the
+row is ready, the round's conductor puts the baton brick in the PLAY slot; MIMI, a Reachy Mini dressed as a
+conductor, reads the row with its camera, plays it back and comments on it. The finale plays all three rows
+(12 measures) as one song while MIMI dances. A whole game takes about 8 minutes.
 
-The final report is in [docs/Brick_Beats_with_Maestro_MIMI_Final_Report.pdf](docs/Brick_Beats_with_Maestro_MIMI_Final_Report.pdf).
+The game ran at a K-12 event with middle school students in groups of three. The final report, with the
+study and its results, is in
+[docs/Brick_Beats_with_Maestro_MIMI_Final_Report.pdf](docs/Brick_Beats_with_Maestro_MIMI_Final_Report.pdf),
+and a demo video is [here](https://drive.google.com/file/d/179C2PBoMXjTB5VzoqB42cMlZo70x1dfW/view?usp=sharing).
 
 A **live display** opens in the laptop's browser (http://localhost:8765): MIMI's captions, the three rows
 filling in with brick colors as the students build, the build timer, a playhead while MIMI plays, and the
@@ -25,7 +29,7 @@ black. The baton is **any brick** placed in the PLAY slot. A to-scale build shee
 three staffs, PLAY slot) is in [docs/plate_layout.png](docs/plate_layout.png). Both figures are drawn from
 `mimi/config.py` by `python tools/make_figures.py`, which also saves PDFs for Overleaf.
 
-### A game (≈ 8 minutes, 4 students)
+### A game (≈ 8 minutes, designed for 4 students)
 
 | Part | What happens | Time |
 |---|---|---|
@@ -36,9 +40,12 @@ three staffs, PLAY slot) is in [docs/plate_layout.png](docs/plate_layout.png). B
 Every round gets `ROUND_BUILD_S` = 90 s to compose (in `mimi/config.py`). The team can finish early by
 putting the baton in; the clock pauses while MIMI talks.
 
-## How the code matches the proposal (Section 4, Fig. 2)
+## How the code matches the report (Robot Control Architecture and its diagram)
 
-| Proposal | Code |
+MIMI runs on a hybrid control architecture: a finite state machine sequences the game, a reactive layer
+keeps the robot moving between steps, and a behavior arbiter lets the state machine's poses always win.
+
+| Report | Code |
 |---|---|
 | Plate reader: ArUco homography → three stacked staffs → color runs → notes + confidence | `mimi/plate_reader.py` |
 | VLM second opinion on low-confidence reads | `plate_reader.vlm_second_opinion` |
@@ -46,7 +53,7 @@ putting the baton in; the clock pauses while MIMI talks.
 | Notes on the plate, synthesized notes at 90 BPM | `mimi/music.py` |
 | Dialogue manager: scripted lines + comment on each row (LLM in the group condition, ≤18 words, 2 s template fallback) | `mimi/dialogue.py` |
 | Behavior arbiter (deliberative poses override reactive ones) and reactive layer (breathing, beat bob, finale dance, turning toward voices, face tracking while speaking) | `mimi/robot.py` (`Body`) |
-| Speaker: pre-rendered TTS clips + `push_audio_sample` notes | `mimi/robot.py` (`Speaker`), `tools/prerender_tts.py` |
+| Speaker: pre-rendered TTS clips and synthesized notes, streamed to the robot | `mimi/robot.py` (`Speaker`), `tools/prerender_tts.py` |
 | Live display: captions, the three rows, timer, playhead | `mimi/display.py`, `mimi/web/index.html` |
 | Wizard-of-Oz keyboard: correct a read, repeat, stop building, FAILSAFE | `mimi/wizard.py` |
 | Time-stamped CSV logging, plate images | `mimi/session_log.py` → `logs/`, `captures/` |
@@ -105,7 +112,8 @@ python run_mimi.py --session S01 --condition directed
 python run_mimi.py --session S02 --condition group --api
 ```
 
-Alternate `--condition` by session (RQ1). `--start round2` resumes after a crash. The live display opens
+To test RQ1, alternate `--condition` by session (the event sessions all used `directed`). `--start round2`
+resumes after a crash. The live display opens
 by itself; `--no-display` turns it off, `--no-browser` serves it without opening a browser.
 
 **Wizard keys** (type the key in the terminal, then press Enter): `p` = play (use when the baton
@@ -166,36 +174,55 @@ say "Backend is not ready after 2 seconds" while the window opens; it still work
 
 Session logs and plate images (`logs/`, `captures/`) stay off GitHub to protect participants.
 
-## Design choices we made while coding (check these against the proposal)
+## Design choices
 
-- **Free compose, no right or wrong.** MIMI never judges a row: it plays it back and notices something
-  about it (its shape, a high, low or long note). The LLM is told never to say wrong, mistake, bad or better.
-- **RQ1 conditions now differ in who MIMI talks to after a row.** Directed: MIMI turns to each seat with one
+- **Free compose, no right or wrong.** MIMI never judges a row. It plays it back and notices something
+  about it (its shape, a high, low or long note), and the LLM is told never to say wrong, mistake, bad or
+  better. An empty measure is played as a rest. An earlier version had students copy MIMI's melody for
+  stars; I moved to free composition so every row is the group's own music.
+- **A conductor character.** MIMI wears laser-cut plywood glasses, a bow tie and a baton, 3D-printed PLA
+  conducting hands and cardboard-paper tuxedo lapels, and its gestures (nodding to the beat, perking its
+  antennas on each note, the finale dance and the bow) build on that role.
+- **RQ1 conditions differ in who MIMI talks to after a row.** Directed: MIMI turns to each seat with one
   short line about that seat's measure. Group: MIMI faces the group with one comment on the whole row.
 - **The build clock only runs while students build.** It pauses while MIMI talks, so a slow read or
-  model call never costs the team time. A round also ends when its build time runs out; MIMI then reads
-  whatever is on the row.
+  model call never costs the team time. A round also ends when its 90 s run out; MIMI then reads whatever
+  is on the row.
 - **The comment request starts while the row plays back** (about 11 s), and MIMI waits at most 2 s more
   for it; otherwise it says the template comment built from the same facts. Each comment's source is logged.
 - **Three staffs on one 32×32 plate, 3 studs apart.** From MIMI's camera a brick's side smears 3–5 studs
   past it, so the reader scans each beat column through all three staffs at once and gives every brick to
-  the staff its edge is in. A low brick's smear into the next staff is never read as a brick there.
+  the staff its edge is in, and places the edge where the solid color starts. A low brick's smear into the
+  next staff is never read as a brick there.
 - **The baton has to be lifted and put back** to trigger another read, so a baton left in the slot
-  doesn't keep triggering.
+  doesn't keep triggering; MIMI asks the conductor to take it out if it is still there when a round starts.
 - **The finale plays what is on the plate**, read again, so late changes are heard.
-- **No brick limits any more.** MIMI no longer picks melodies, so the earlier "one light green 1×1 per
-  game" limit is gone; have enough bricks of each color for four students.
 
-## Known limitations / not yet tested on the robot
+## Results and known limitations
 
-- Everything except the robot I/O has been tested on synthetic plate photos. That covers the plate
-  reader, the comparator, the synthesizer, the hint fallback and a full dry-run game. **The robot
-  calls have not run on hardware yet:** `push_audio_sample` notes, DoA from `/api/state/doa`,
-  `start_head_tracking`, body yaw. The signs in `SEAT_YAW` and the DoA→yaw mapping also need checking on the robot.
-- Two same-colored bricks side by side look like one long brick to the camera, so a repeated note is
-  heard as one longer note. A run of color is read as bricks of up to 4 beats.
-- **The three-staff layout has been tested on synthetic plates and on robot frames of the middle staff
-  only.** The top and bottom staffs, nearer and farther from MIMI, still need checking on the robot with
-  `calibrate.py view` and `test`; the build sheet must be laid out on the board first.
-- A hand is detected only when it hides a marker or moves between the two frames. A hand held still
-  over the plate shows up as unknown cells, which lower the confidence and send the read to the VLM.
+At the event, five middle school students played in groups of three and filled in the survey after the
+game (`data/survey_results.csv`). On the RoSAS (1 to 7) they rated MIMI highest as interactive (M = 5.40),
+happy (4.60) and capable (4.40), and lowest as dangerous (1.00, every student), scary (1.20) and awful
+(1.20). The factor means were competence 3.73, warmth 3.47 and discomfort 1.67. Students agreed that they
+could recognize the sound of music notes (4.20 of 5) and make a melody from music notes (3.80 of 5). In the
+logged sessions, every finished round ended with the conductor's baton and no read needed the VLM. The
+full analysis is in the report.
+
+- **The shared Wi-Fi was the weakest part of the setup.** The robot is reached over the lab network, and
+  with many robots on it, round trips of several seconds made speech and motion lag and sometimes timed
+  out moves ("Lost connection with the server"). Students rated MIMI low on responsive (M = 2.80), which
+  likely reflects these delays. Running the controller on the robot's own computer, or on a dedicated
+  network, would remove this dependency.
+- **RQ1 was not tested.** Every event session used the directed condition, so there is no group
+  condition to compare participation balance against.
+- **Small, post-only sample.** Five students, one survey after the game and no baseline, with
+  self-reported learning outcomes. Students also played in groups of three, while the game was designed for
+  four seats.
+- **Color reading depends on lighting.** Colors are calibrated on the day with one brick per color, and
+  yellow and light green were the hardest pair to tell apart. Two same-colored bricks side by side look
+  like one long brick, so a repeated note is heard as one longer note.
+- **Hands on the plate.** A hand is detected only when it hides a marker or moves between the two frames;
+  a hand held still over the plate shows up as unknown cells, which lowers the confidence.
+- **Future work:** more groups in both conditions, a survey before and after the game, a learning
+  measure beyond self-report (such as asking students to play a written row), and letting students save
+  and share their songs.
